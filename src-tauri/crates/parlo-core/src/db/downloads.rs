@@ -55,6 +55,12 @@ pub struct DownloadItem {
     pub kind: DownloadKind,
     pub item_id: String,
     pub added_at: i64,
+    /// The album's or playlist's name, the song's title (none for Favorites,
+    /// or when the library no longer has it).
+    pub name: Option<String>,
+    /// The album's artist, the playlist's owner, the song's artist.
+    pub subtitle: Option<String>,
+    pub cover_art: Option<String>,
     /// Songs the item holds.
     pub song_count: i64,
     /// Of those, the ones already saved.
@@ -268,6 +274,48 @@ pub fn totals(conn: &Connection) -> DbResult<DownloadTotals> {
     Ok(DownloadTotals { songs, size, pending })
 }
 
+/// Downloaded playlists to read again from the server (spec 10.2): those
+/// whose `changed` date in the playlist list differs from the one seen when
+/// their songs were last read. Playlists no longer on the server are left
+/// out: see [`deleted_playlists`].
+pub fn playlists_to_refresh(conn: &Connection) -> DbResult<Vec<String>> {
+    let mut stmt = conn.prepare(
+        "SELECT i.item_id FROM download_items i JOIN playlists p ON p.id = i.item_id
+         WHERE i.kind = 'playlist' AND (i.changed IS NULL OR p.changed IS NULL OR i.changed <> p.changed)
+         ORDER BY i.added_at",
+    )?;
+    let ids = stmt.query_map([], |row| row.get(0))?.collect::<Result<_, _>>()?;
+    Ok(ids)
+}
+
+/// Downloaded playlists that are no longer in the playlist list: deleted on
+/// the server, so their downloads go too.
+pub fn deleted_playlists(conn: &Connection) -> DbResult<Vec<String>> {
+    let mut stmt = conn.prepare(
+        "SELECT item_id FROM download_items
+         WHERE kind = 'playlist' AND item_id NOT IN (SELECT id FROM playlists)
+         ORDER BY item_id",
+    )?;
+    let ids = stmt.query_map([], |row| row.get(0))?.collect::<Result<_, _>>()?;
+    Ok(ids)
+}
+
+/// Records the playlist's `changed` date its songs were read at.
+pub fn set_item_changed(conn: &Connection, kind: DownloadKind, item_id: &str, changed: Option<&str>) -> DbResult<()> {
+    conn.execute(
+        "UPDATE download_items SET changed = ?3 WHERE kind = ?1 AND item_id = ?2",
+        params![kind.as_str(), item_id, changed],
+    )?;
+    Ok(())
+}
+
+/// IDs of the downloaded items of one kind.
+pub fn item_ids(conn: &Connection, kind: DownloadKind) -> DbResult<Vec<String>> {
+    let mut stmt = conn.prepare("SELECT item_id FROM download_items WHERE kind = ?1 ORDER BY added_at")?;
+    let ids = stmt.query_map([kind.as_str()], |row| row.get(0))?.collect::<Result<_, _>>()?;
+    Ok(ids)
+}
+
 fn item_songs(kind: DownloadKind, item_id: &str, songs: &[String]) -> Vec<String> {
     match kind {
         DownloadKind::Song => vec![item_id.to_owned()],
@@ -300,24 +348,41 @@ fn replace_songs(conn: &Connection, kind: DownloadKind, item_id: &str, songs: &[
 fn query_items(conn: &Connection, filter: &str, params: impl rusqlite::Params) -> DbResult<Vec<DownloadItem>> {
     let mut stmt = conn.prepare(&format!(
         "SELECT i.kind, i.item_id, i.added_at,
-                COUNT(s.song_id), COUNT(d.song_id), COALESCE(SUM(d.size), 0)
+                COUNT(s.song_id), COUNT(d.song_id), COALESCE(SUM(d.size), 0),
+                COALESCE(al.name, pl.name, so.title),
+                COALESCE(al.artist, pl.owner, so.artist),
+                COALESCE(al.cover_art, pl.cover_art, so.cover_art)
          FROM download_items i
          LEFT JOIN download_item_songs s ON s.kind = i.kind AND s.item_id = i.item_id
          LEFT JOIN downloads d ON d.song_id = s.song_id
+         LEFT JOIN albums al ON i.kind = 'album' AND al.id = i.item_id
+         LEFT JOIN playlists pl ON i.kind = 'playlist' AND pl.id = i.item_id
+         LEFT JOIN songs so ON i.kind = 'song' AND so.id = i.item_id
          {filter}
          GROUP BY i.kind, i.item_id
          ORDER BY i.added_at DESC, i.kind, i.item_id"
     ))?;
     let rows = stmt.query_map(params, |row| {
         let kind: String = row.get(0)?;
-        Ok((kind, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?))
+        let item = DownloadItem {
+            kind: DownloadKind::Song,
+            item_id: row.get(1)?,
+            added_at: row.get(2)?,
+            name: row.get(6)?,
+            subtitle: row.get(7)?,
+            cover_art: row.get(8)?,
+            song_count: row.get(3)?,
+            downloaded_count: row.get(4)?,
+            size: row.get(5)?,
+        };
+        Ok((kind, item))
     })?;
     let mut items = Vec::new();
     for row in rows {
-        let (kind, item_id, added_at, song_count, downloaded_count, size) = row?;
+        let (kind, item) = row?;
         // A kind written by a newer version of the app is skipped.
         let Some(kind) = DownloadKind::from_name(&kind) else { continue };
-        items.push(DownloadItem { kind, item_id, added_at, song_count, downloaded_count, size });
+        items.push(DownloadItem { kind, ..item });
     }
     Ok(items)
 }
@@ -454,6 +519,61 @@ mod tests {
         assert_eq!(listed.iter().map(|i| i.item_id.as_str()).collect::<Vec<_>>(), ["p1", "al1"]);
         assert_eq!((listed[0].song_count, listed[0].downloaded_count, listed[0].size), (2, 1, 50));
         assert_eq!(listed[0].kind, DownloadKind::Playlist);
+    }
+
+    #[test]
+    fn items_carry_the_name_and_cover_of_the_library() {
+        let mut conn = open_in_memory().unwrap();
+        conn.execute(
+            "INSERT INTO albums (id, name, artist, cover_art, raw_json) VALUES ('al1', 'Live', 'Band', 'c1', '{}')",
+            [],
+        )
+        .unwrap();
+        add_item(&mut conn, DownloadKind::Album, "al1", &ids(&["s1"]), 1).unwrap();
+        add_item(&mut conn, DownloadKind::Favorites, "", &[], 2).unwrap();
+        let album = item(&conn, DownloadKind::Album, "al1").unwrap().unwrap();
+        assert_eq!(
+            (album.name.as_deref(), album.subtitle.as_deref(), album.cover_art.as_deref()),
+            (Some("Live"), Some("Band"), Some("c1"))
+        );
+        assert_eq!(item(&conn, DownloadKind::Favorites, "").unwrap().unwrap().name, None);
+    }
+
+    fn playlist(conn: &Connection, id: &str, changed: &str) {
+        conn.execute(
+            "INSERT OR REPLACE INTO playlists (id, name, changed, raw_json) VALUES (?1, ?1, ?2, '{}')",
+            params![id, changed],
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn only_playlists_changed_since_their_last_read_are_refreshed() {
+        let mut conn = open_in_memory().unwrap();
+        playlist(&conn, "p1", "2026-12-01");
+        playlist(&conn, "p2", "2026-12-01");
+        add_item(&mut conn, DownloadKind::Playlist, "p1", &[], 1).unwrap();
+        add_item(&mut conn, DownloadKind::Playlist, "p2", &[], 2).unwrap();
+        assert_eq!(playlists_to_refresh(&conn).unwrap(), ids(&["p1", "p2"]), "never read with a date");
+
+        set_item_changed(&conn, DownloadKind::Playlist, "p1", Some("2026-12-01")).unwrap();
+        set_item_changed(&conn, DownloadKind::Playlist, "p2", Some("2026-12-01")).unwrap();
+        assert!(playlists_to_refresh(&conn).unwrap().is_empty());
+
+        playlist(&conn, "p2", "2026-12-20");
+        assert_eq!(playlists_to_refresh(&conn).unwrap(), ids(&["p2"]));
+    }
+
+    #[test]
+    fn playlists_gone_from_the_server_are_listed_as_deleted() {
+        let mut conn = open_in_memory().unwrap();
+        playlist(&conn, "p1", "x");
+        add_item(&mut conn, DownloadKind::Playlist, "p1", &[], 1).unwrap();
+        add_item(&mut conn, DownloadKind::Playlist, "gone", &[], 2).unwrap();
+        add_item(&mut conn, DownloadKind::Album, "al1", &[], 3).unwrap();
+        assert_eq!(deleted_playlists(&conn).unwrap(), ids(&["gone"]));
+        assert!(!playlists_to_refresh(&conn).unwrap().contains(&"gone".to_string()));
+        assert_eq!(item_ids(&conn, DownloadKind::Album).unwrap(), ids(&["al1"]));
     }
 
     #[test]
