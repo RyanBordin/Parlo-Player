@@ -25,6 +25,8 @@ use crate::db::search::{self, SearchResults};
 use crate::db::songs::{self, SongSort};
 use crate::db::settings::LibrarySettings;
 use crate::db::history;
+use crate::db::downloads::{self as db_downloads, DownloadItem, DownloadKind, DownloadTotals};
+use crate::offline::OfflineDownloads;
 use crate::downloads::{self, SaveItem, Saves, naming};
 use crate::navidrome;
 use crate::db::items::{AlbumInfo, ArtistInfo, SongInfo};
@@ -194,6 +196,8 @@ pub async fn get_session(
         stored.password,
     )?;
     state.set_active(Some(active_library(&app, client, &stored.session)?));
+    // Spec 10.3: downloads left halfway continue.
+    app.state::<Arc<OfflineDownloads>>().reconcile();
     Ok(Some(stored.session))
 }
 
@@ -221,6 +225,7 @@ pub async fn login(
     run_blocking(move || session::save(&dir, &to_save, &password)).await?;
 
     state.set_active(Some(active_library(&app, client, &saved)?));
+    app.state::<Arc<OfflineDownloads>>().reconcile();
     Ok(saved)
 }
 
@@ -1310,6 +1315,77 @@ pub fn open_save_folder(app: AppHandle, saves: State<'_, Arc<Saves>>) -> Result<
     app.opener()
         .open_path(folder.to_string_lossy(), None::<&str>)
         .map_err(|e| CommandError::Storage { detail: e.to_string() })
+}
+
+/// "Download" (spec 10.1): keeps the item's songs inside the app for
+/// offline listening. A playlist or Favorites stays in sync afterwards
+/// (spec 10.2). Returns the item with its progress.
+#[tauri::command]
+pub async fn download_item(
+    state: State<'_, Arc<AppState>>,
+    offline: State<'_, Arc<OfflineDownloads>>,
+    kind: DownloadKind,
+    item_id: String,
+) -> Result<Option<DownloadItem>, CommandError> {
+    let active = state.active().ok_or(CommandError::NotLoggedIn)?;
+    let item_id = if kind == DownloadKind::Favorites { String::new() } else { item_id };
+    let server_songs = match kind {
+        // The server's list is the one kept in sync, so it must be read now.
+        DownloadKind::Playlist => {
+            let (_, songs) = active.client.get_playlist(&item_id).await?;
+            Some(songs.into_iter().map(|song| song.id).collect::<Vec<_>>())
+        }
+        _ => None,
+    };
+    let path = active.db_path.clone();
+    let item = run_blocking(move || {
+        let mut conn = db::open(&path)?;
+        let songs = match kind {
+            DownloadKind::Song => Vec::new(),
+            DownloadKind::Album => albums::songs_of_albums(&conn, std::slice::from_ref(&item_id))?.pop().unwrap_or_default(),
+            DownloadKind::Playlist => {
+                let songs = server_songs.unwrap_or_default();
+                tracks::save_playlist_songs(&mut conn, &item_id, &songs)?;
+                songs
+            }
+            DownloadKind::Favorites => favorites::starred_tracks(&conn)?.into_iter().map(|song| song.id).collect(),
+        };
+        db_downloads::add_item(&mut conn, kind, &item_id, &songs, sync::now())?;
+        db_downloads::item(&conn, kind, &item_id)
+    })
+    .await?;
+    offline.reconcile();
+    Ok(item)
+}
+
+/// "Remove download" (spec 6.8): the item's files go, except those another
+/// download still holds.
+#[tauri::command]
+pub async fn remove_download(
+    state: State<'_, Arc<AppState>>,
+    offline: State<'_, Arc<OfflineDownloads>>,
+    kind: DownloadKind,
+    item_id: String,
+) -> Result<(), CommandError> {
+    let active = state.active().ok_or(CommandError::NotLoggedIn)?;
+    let item_id = if kind == DownloadKind::Favorites { String::new() } else { item_id };
+    run_blocking(move || db_downloads::remove_item(&mut db::open(&active.db_path)?, kind, &item_id)).await?;
+    offline.reconcile();
+    Ok(())
+}
+
+/// Every downloaded item with its progress, last downloaded first (spec 6.8).
+#[tauri::command]
+pub async fn get_download_items(state: State<'_, Arc<AppState>>) -> Result<Vec<DownloadItem>, CommandError> {
+    let active = state.active().ok_or(CommandError::NotLoggedIn)?;
+    run_blocking(move || db_downloads::items(&db::open(&active.db_path)?)).await
+}
+
+/// Songs and bytes downloaded, and songs still waiting (spec 6.8).
+#[tauri::command]
+pub async fn get_download_totals(state: State<'_, Arc<AppState>>) -> Result<DownloadTotals, CommandError> {
+    let active = state.active().ok_or(CommandError::NotLoggedIn)?;
+    run_blocking(move || db_downloads::totals(&db::open(&active.db_path)?)).await
 }
 
 /// Whether the server is a Navidrome ("Open in Navidrome", spec 8.2). `false`

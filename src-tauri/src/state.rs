@@ -20,6 +20,16 @@ pub struct ActiveLibrary {
     pub db_path: PathBuf,
 }
 
+impl ActiveLibrary {
+    /// Where the offline downloads of this server + user live (spec 10.3):
+    /// `{local data dir}/downloads/{database name}/`, next to `libraries/`.
+    pub fn downloads_dir(&self) -> PathBuf {
+        let name = self.db_path.file_stem().unwrap_or_default();
+        let data_dir = self.db_path.parent().and_then(|p| p.parent()).unwrap_or(std::path::Path::new("."));
+        data_dir.join("downloads").join(name)
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct AppState {
     active: Mutex<Option<ActiveLibrary>>,
@@ -76,6 +86,15 @@ impl Drop for SyncGuard {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn downloads_sit_beside_the_libraries_one_folder_per_database() {
+        let library = ActiveLibrary {
+            client: Arc::new(SubsonicClient::new("http://localhost:4533", "u", "p").unwrap()),
+            db_path: PathBuf::from("data").join("libraries").join("u@host-1a2b.db"),
+        };
+        assert_eq!(library.downloads_dir(), PathBuf::from("data").join("downloads").join("u@host-1a2b"));
+    }
 
     #[test]
     fn only_one_sync_at_a_time() {

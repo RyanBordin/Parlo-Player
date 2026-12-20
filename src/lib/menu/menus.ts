@@ -22,6 +22,8 @@ import Play from "@lucide/svelte/icons/play";
 import Plus from "@lucide/svelte/icons/plus";
 import Radio from "@lucide/svelte/icons/radio";
 import Save from "@lucide/svelte/icons/save";
+import ArrowDownToLine from "@lucide/svelte/icons/arrow-down-to-line";
+import CircleX from "@lucide/svelte/icons/circle-x";
 import Shuffle from "@lucide/svelte/icons/shuffle";
 import Trash from "@lucide/svelte/icons/trash";
 import Users from "@lucide/svelte/icons/users";
@@ -58,6 +60,8 @@ import { openMenu, type MenuAction, type MenuGroup, type MenuSpec, type MenuSubm
 import { m } from "#lib/paraglide/messages.js";
 import { playlists } from "#lib/playlists.svelte.ts";
 import { saveItem } from "#lib/saves.svelte.ts";
+import { downloadedItem, startDownload, stopDownload } from "#lib/downloads.svelte.ts";
+import type { DownloadKind } from "#lib/api.ts";
 import { server } from "#lib/server-info.svelte.ts";
 import { app } from "#lib/session.svelte.ts";
 
@@ -134,6 +138,17 @@ function saveAction(target: SaveTarget): MenuAction {
   return action(m.menu_save_to_computer(), Save, () => saveItem(target));
 }
 
+/**
+ * "Download" / "Remove download" (spec 8, 10.1): keeps the item inside the
+ * app for offline listening. A song that is only downloaded as part of an
+ * album or playlist offers neither: it leaves with that item.
+ */
+function downloadAction(kind: DownloadKind, id: string, label: string): MenuAction {
+  return downloadedItem(kind, id)
+    ? action(m.menu_remove_download(), CircleX, () => stopDownload(kind, id))
+    : action(label, ArrowDownToLine, () => startDownload(kind, id));
+}
+
 /** "Open in Navidrome" (spec 8.2): only when the server is a Navidrome. */
 function navidromeActions(kind: "song" | "album" | "artist", id: string): MenuAction[] {
   return server.navidrome ? [action(m.menu_open_in_navidrome(), ExternalLink, () => openInNavidrome(kind, id))] : [];
@@ -195,6 +210,7 @@ export async function songMenu(song: MenuSong, place: SongPlace): Promise<MenuSp
       navigate,
       [
         saveAction({ kind: "songs", ids: [song.id] }),
+        downloadAction("song", song.id, m.menu_download()),
         action(m.menu_copy_title(), Copy, () => copySongText(song.title, song.artist)),
         action(m.menu_file_info(), Info, () => showDialog({ kind: "info", target: { kind: "song", id: song.id } })),
         ...navidromeActions("song", song.id),
@@ -265,6 +281,7 @@ export async function albumMenu(album: { id: string; name: string; artistId: str
       artistId ? [action(m.menu_go_to_artist(), MicVocal, () => go(`/artists/${encodeURIComponent(artistId)}`))] : [],
       [
         saveAction({ kind: "album", id: album.id }),
+        downloadAction("album", album.id, m.menu_download_album()),
         action(m.menu_info(), Info, () => showDialog({ kind: "info", target: { kind: "album", id: album.id } })),
         ...navidromeActions("album", album.id),
       ],
@@ -322,7 +339,7 @@ export function playlistMenu(playlist: PlaylistSummary): MenuSpec {
               : action(m.menu_make_public(), Globe, () => setPlaylistPublic(playlist, true)),
           ]
         : [],
-      [saveAction({ kind: "playlist", id: playlist.id })],
+      [saveAction({ kind: "playlist", id: playlist.id }), downloadAction("playlist", playlist.id, m.menu_download_playlist())],
       own ? [action(m.menu_delete_playlist(), Trash, () => showDialog({ kind: "deletePlaylist", playlist }))] : [],
     ],
   };

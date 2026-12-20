@@ -939,6 +939,41 @@ export type SaveFinished = {
   forbidden: boolean;
 };
 
+/** Offline downloads (spec 10). */
+export type DownloadKind = "song" | "album" | "playlist" | "favorites";
+
+export type DownloadItem = {
+  kind: DownloadKind;
+  /** Empty for Favorites. */
+  itemId: string;
+  addedAt: number;
+  songCount: number;
+  downloadedCount: number;
+  /** Bytes already saved. */
+  size: number;
+};
+
+export type DownloadTotals = { songs: number; size: number; pending: number };
+
+/** Something changed in the downloads: read them again. */
+export const DOWNLOADS_CHANGED_EVENT = "downloads-changed";
+
+export function downloadItem(kind: DownloadKind, itemId: string): Promise<DownloadItem | null> {
+  return invoke("download_item", { kind, itemId });
+}
+
+export function removeDownload(kind: DownloadKind, itemId: string): Promise<void> {
+  return invoke("remove_download", { kind, itemId });
+}
+
+export function getDownloadItems(): Promise<DownloadItem[]> {
+  return invoke("get_download_items");
+}
+
+export function getDownloadTotals(): Promise<DownloadTotals> {
+  return invoke("get_download_totals");
+}
+
 export const SAVE_PROGRESS_EVENT = "save-progress";
 export const SAVE_FINISHED_EVENT = "save-finished";
 
