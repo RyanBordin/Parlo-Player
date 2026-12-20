@@ -138,7 +138,7 @@ Exatamente **7 itens**, nesta ordem:
 3. **`Músicas`** *(Nota musical)* — Seção 6.3.
 4. **`Álbuns`** *(Disco)* — Seção 6.4.
 5. **`Artistas`** *(Microfone)* — Seção 6.6.
-6. **`Baixados`** *(Seta para baixo)* — Seção 6.8. Sempre disponível, com ou sem conexão. **Oculto na v0.1**; aparece a partir da v0.2, junto com os downloads.
+6. **`Baixados`** *(Seta para baixo)* — Seção 6.8, a biblioteca offline. Sempre disponível, com ou sem conexão. **Oculto na v0.1**; aparece a partir da v0.2, junto com os downloads.
 7. **`Configurações`** *(Engrenagem)* — Seção 6.10.
 
 Sem itens de Pastas, Gêneros ou Rádios.
@@ -307,7 +307,7 @@ Exatamente **4 abas**, nesta ordem:
 4. **`Favoritos`** — Seção 6.2.
 
 * A aba ativa usa o mesmo estilo do item ativo da barra lateral (pílula cinza escura, ícone e texto em branco).
-* **Baixados** `[v0.2]` entra como aba da Biblioteca quando existir.
+* **Biblioteca offline** `[v0.2]` (estilo YouTube Music): a aba Biblioteca tem dois modos, a biblioteca normal e a **offline**, que é a página **Baixados** (Seção 6.8). **Segurar** a aba Biblioteca troca de um modo para o outro; no topo da Biblioteca, uma pílula **Baixados** faz a mesma troca para quem não conhece o gesto. O modo escolhido é lembrado. No modo offline, o rótulo da aba continua "Biblioteca" e o ícone ganha uma seta de download.
 * Tocar na aba já ativa volta ao topo da página dela.
 
 #### Topbar
@@ -541,9 +541,14 @@ Referência: página de artista do YouTube Music.
 
 ### 6.8. Baixados `[v0.2]`
 
-* Mesma estrutura de Favoritos: Recentes (baixados recentemente), Álbuns, Músicas, Artistas.
-* Contador com espaço em disco (ex.: "12 álbuns • 148 faixas • 2,3 GB").
-* Funciona igual com ou sem conexão.
+Referência: a área de downloads do YouTube Music. É a biblioteca offline: tudo o que está guardado no dispositivo (Seção 10). Funciona igual com ou sem conexão.
+
+* **Espaço:** no topo, o contador ("148 faixas • 2,3 GB") e uma barra fina com o espaço usado pelo Parlo e o livre no disco. Com downloads em andamento, o progresso ao lado ("Baixando 3 de 40") com **Pausar** / **Continuar**.
+* **Tocar tudo** e **Mix Incrível** sobre todo o conteúdo baixado (Seção 9).
+* **Filtros em pílula:** Tudo • Playlists • Álbuns • Músicas.
+* **Lista de itens baixados:** cada playlist, álbum e Favoritos baixado, com capa, nome, nº de faixas, tamanho e estado (baixado ou baixando, com progresso). Favoritos fica primeiro quando estiver baixado. As músicas baixadas avulsas ficam num item **Músicas baixadas**, que abre a lista delas. Clicar num item abre a página dele (playlist, álbum, Favoritos) normalmente.
+* **Ordem:** baixados recentemente primeiro.
+* Menu `...` de cada item: os itens normais do tipo (Seção 8) mais **Remover download**.
 
 ### 6.9. Busca (Topbar)
 
@@ -616,7 +621,7 @@ Página dividida **por setores**, nunca com opções misturadas. Referência de 
 
 * **Qualidade do streaming:** original (padrão) ou convertida pelo servidor, com **formato** (Opus ou MP3) e **bitrate máximo** (320, 256, 192, 128 kbps). Usa `format` e `maxBitRate` do endpoint `stream`.
 * A mudança vale a partir da próxima faixa.
-* `[v0.2]` Qualidade dos downloads, separada da do streaming.
+* `[v0.2]` Qualidade dos downloads, separada da do streaming (fica no setor Downloads).
 
 **5. Servidor e conta**
 
@@ -642,7 +647,12 @@ Página dividida **por setores**, nunca com opções misturadas. Referência de 
 
 **8. Playlists automáticas** `[v0.2]`: recaps e playlists vivas (Seção 11).
 
-**9. Downloads** `[v0.2]`: pasta dos downloads, qualidade, espaço ocupado e limpar tudo.
+**9. Downloads** `[v0.2]`
+
+* **Qualidade dos downloads:** original (padrão, endpoint `download`) ou convertida pelo servidor, com formato (Opus ou MP3) e bitrate máximo (320, 256, 192, 128 kbps), pelo endpoint `stream`. Vale para os próximos downloads; o que já está baixado não é baixado de novo.
+* **Baixar só no Wi-Fi** (só Android, padrão: ligado). Nos dados móveis, os downloads esperam o Wi-Fi.
+* **Pasta dos downloads** (só desktop): padrão na pasta de dados do app (Seção 10). Trocar move os arquivos que já existem.
+* **Espaço ocupado** ("148 faixas • 2,3 GB") e **Remover todos os downloads** (com confirmação).
 
 **10. Sobre**
 
@@ -680,13 +690,14 @@ Cada menu abre pelo botão `...` e pelo **clique direito** no item, com o mesmo 
 
 * **Agrupamento:** os itens ficam em grupos separados por uma linha fina, sempre nesta ordem: **tocar**, **fila**, **biblioteca** (favoritar, playlist), **navegar** (ir para), **arquivo** (salvar, baixar, informações, abrir no Navidrome). Itens que não se aplicam não aparecem (nada de itens desabilitados).
 * Itens de versões futuras (ex.: **Baixar** `[v0.2]`) ficam ocultos até existirem.
+* **Baixar / Remover download** `[v0.2]`: o item vira **Remover download** quando o item (faixa, álbum, playlist) já está baixado. Uma faixa que só está baixada por fazer parte de uma playlist, álbum ou Favoritos baixados não mostra **Remover download** (ela sai quando sai daquele item).
 * Ao lado de cada item com atalho de teclado, o atalho aparece em tom secundário.
 
 ### 8.1. Itens por tipo
 
 * **Faixa:** Tocar a seguir • Adicionar ao fim da fila • Tocar músicas parecidas (`getSimilarSongs2`) | Favoritar / Remover dos favoritos • Adicionar à playlist › | Ir para o álbum • Ir para o artista (vira submenu **›** quando a faixa tem mais de um artista, Seção 6.6) | **Salvar no computador...** • Baixar `[v0.2]` • Copiar "Título – Artista" • Informações do arquivo (formato, bitrate, taxa de amostragem, tamanho, caminho) • **Abrir no Navidrome** | *Só em playlist manual:* Remover desta playlist • *Só em A Seguir:* Remover da fila.
 * **Álbum:** Tocar • Mix Incrível • Tocar a seguir • Adicionar ao fim da fila | Favoritar / Remover • Adicionar à playlist › | Ir para o artista | **Salvar no computador...** • Baixar álbum `[v0.2]` • Informações (ano, gravadora, gênero, formato, nº de faixas, duração) • **Abrir no Navidrome**.
-* **Artista:** Tocar • Em ordem aleatória • Mix Incrível • **Rádio do artista** • Tocar a seguir • Adicionar ao fim da fila | Favoritar / Remover | Ir para artistas parecidos | Baixar todas as faixas `[v0.2]` • Informações (biografia, nº de álbuns e faixas) • **Abrir no Navidrome**.
+* **Artista:** Tocar • Em ordem aleatória • Mix Incrível • **Rádio do artista** • Tocar a seguir • Adicionar ao fim da fila | Favoritar / Remover | Ir para artistas parecidos | Baixar todas as faixas `[Depois]` • Informações (biografia, nº de álbuns e faixas) • **Abrir no Navidrome**.
 * **Playlist manual:** Tocar • Mix Incrível • Tocar a seguir • Adicionar ao fim da fila | Renomear / editar descrição • Tornar pública ou privada | **Salvar no computador...** • Baixar playlist `[v0.2]` | Excluir playlist (com confirmação).
 * **Playlist automática** `[v0.2]`: Tocar a seguir • Adicionar ao fim da fila • Salvar como playlist normal (cópia fixa) • **Salvar no computador...** • Configurar regras (→ Configurações). Não pode ser renomeada nem excluída.
 * **Seleção múltipla** (Ctrl/Shift + clique, Seção 5.3): o clique direito sobre a seleção abre um menu que vale para **todas as faixas selecionadas**: Tocar a seguir • Adicionar ao fim da fila | Favoritar todas • Adicionar à playlist › | **Salvar no computador...** • Baixar `[v0.2]` | *Em playlist manual:* Remover desta playlist • *Em A Seguir:* Remover da fila. O topo do menu mostra "N faixas selecionadas".
@@ -735,9 +746,44 @@ O app tem **três jeitos de tocar** um conjunto de músicas, sempre com os mesmo
 
 ## 10. Downloads e Modo Offline `[v0.2]`
 
-* **"Baixar"** (não confundir com **"Salvar no computador..."**, Seção 8.2, que já existe na v0.1) guarda uma cópia do arquivo **dentro do app** (pasta de dados do app: `%APPDATA%` no Windows, `~/.local/share` no Linux). O usuário pode encontrar os arquivos, mas não escolhe o destino a cada download.
-* Ao tocar uma faixa baixada, o app usa a cópia local.
-* **Modo offline automático:** sem conexão com o servidor, o app entra em modo offline, mostra um aviso discreto no topo e exibe **apenas o conteúdo baixado** (nada de itens acinzentados). Ao reconectar, sai do modo offline sozinho.
+* **"Baixar"** (não confundir com **"Salvar no computador..."**, Seção 8.2, que já existe na v0.1) guarda uma cópia do arquivo **dentro do app**. O usuário pode encontrar os arquivos, mas não escolhe o destino a cada download.
+* **Nada é baixado sem o usuário pedir.** Instalar o app ou entrar na conta não baixa nada.
+
+### 10.1. O que se baixa
+
+| Item | Onde baixar |
+| --- | --- |
+| Faixa | Menu `...` → Baixar, ou seleção múltipla → Baixar |
+| Álbum | Botão de baixar na página do álbum, ou menu `...` → Baixar álbum |
+| Playlist | Botão de baixar na página da playlist, ou menu `...` → Baixar playlist |
+| Favoritos | Botão de baixar no topo de Favoritos (só as **faixas** favoritas, `getStarred2`; álbuns e artistas favoritados não entram) |
+
+* **Botão de baixar:** no topo das páginas de álbum, playlist e Favoritos, ao lado dos botões de tocar. Seta para baixo → círculo de progresso → seta preenchida quando pronto. Clicar no botão preenchido oferece **Remover download**.
+* **Selo de baixado:** seta pequena nas linhas de faixa e nos cards de álbum (Seção 6.4).
+
+### 10.2. Playlist baixada é playlist sincronizada
+
+* Uma playlist ou Favoritos marcados como baixados ficam **sempre em dia**, sem pergunta extra: toda faixa que entra é baixada, e a faixa que sai tem a cópia apagada.
+* **Exceção:** a cópia não é apagada se a faixa ainda fizer parte de outro item baixado (outra playlist, Favoritos, um álbum) ou tiver sido baixada avulsa. Cada arquivo só é apagado quando nenhum item baixado precisa mais dele.
+* Para parar, o usuário remove o download do item.
+* **Quando sincroniza:** a cada sincronização leve (Seção 12.4). O app relê com `getPlaylist` só as playlists baixadas cuja data `changed` mudou. Mudanças feitas no próprio app (adicionar a uma playlist baixada, favoritar com Favoritos baixado) baixam na hora.
+* Álbuns baixados seguem a mesma regra, a cada sincronização completa.
+
+### 10.3. Arquivos e fila de download
+
+* **Pasta:** dentro da pasta de dados do app, uma subpasta por servidor + usuário (como o banco, Seção 12.4): `%APPDATA%` no Windows, `~/.local/share` no Linux, armazenamento privado do app no Android (sem pedir permissão; apagado ao desinstalar). No desktop, a pasta pode ser trocada em Configurações → Downloads.
+* **Nomes pelo ID da faixa**, nunca pelo título: renomear algo no servidor não quebra nada. Arquivos com nomes legíveis são função do "Salvar no computador...".
+* As capas dos itens baixados ficam na mesma pasta, fora do limite do cache de capas, para funcionarem offline.
+* **Fila:** no máximo 2 arquivos ao mesmo tempo; cada um é gravado em `.part` e renomeado no fim. A fila continua de onde parou ao reabrir o app. Uma faixa que falha tenta de novo na próxima sincronização.
+* **Espaço:** sem limite fixo. Com menos de **1 GB** livre no disco, os downloads pausam e aparece um aviso com **Gerenciar downloads** (abre Baixados).
+
+### 10.4. Tocar e modo offline
+
+* Ao tocar uma faixa baixada, o app usa a cópia local, **com ou sem conexão** (economiza dados e troca de faixa na hora).
+* **Modo offline automático:** sem conexão com o servidor, o app entra em modo offline, mostra um aviso discreto no topo e exibe **apenas o conteúdo baixado** em todas as listas e na busca (nada de itens acinzentados). Ao reconectar, sai do modo offline sozinho.
+* O **Início**, que depende do servidor, mostra no modo offline um cartão "Você está offline" com o botão **Ir para Baixados**.
+* Ao restaurar uma fila no modo offline, as faixas não baixadas são puladas.
+* Reproduções no modo offline ficam no histórico local e aguardam o `scrobble` (Seção 5.7). Favoritar e editar playlists ficam ocultos no modo offline.
 * A página **Baixados** (Seção 6.8) fica sempre disponível.
 
 ---
@@ -755,7 +801,7 @@ Criadas e configuradas em **Configurações → Playlists automáticas**. Aparec
 ### 11.2. Playlists vivas
 
 * Recalculam-se **uma vez por dia** (e ao abrir o app, se a última atualização tiver mais de 24h). Primeiro tipo: **"Mais escutadas"**, com as N faixas mais ouvidas (N configurável).
-* **Download automático** opcional por playlist: faixas que entram são baixadas; quando uma faixa sai, o download é apagado, **exceto** se ela estiver em outra playlist baixada ou tiver sido baixada manualmente.
+* **Download:** como qualquer playlist (Seção 10.2), uma playlist viva baixada fica sincronizada: faixas que entram são baixadas; quando uma faixa sai, o download é apagado, **exceto** se ela fizer parte de outro item baixado ou tiver sido baixada avulsa.
 
 ### 11.3. Motor extensível
 
@@ -954,3 +1000,5 @@ Verificado na documentação oficial (navidrome.org/docs/developers/subsonic-api
 | 11/11/2026 | Mini Player no celular: fundo com a cor da capa e o mesmo degradê do Tocando Agora. |
 | 21/11/2026 | Controle remoto pela rede (Seção 12.8): o celular encontra por mDNS o computador da mesma conta e controla play/pause, anterior/próxima, volume e A seguir. Por usuário fora da rede fica para depois (endereço manual via VPN). |
 | 22/11/2026 | Botão do controle remoto no Tocando Agora do celular: sem conexão, o ícone numa moldura como a da marca do Parlo; conectado, vira uma pílula com a capa, "Tocando em [computador]:" e o nome da música. |
+| 20/12/2026 | Baixados vira a biblioteca offline no estilo YouTube Music (espaço, pílulas, lista de itens baixados), no lugar do estilo Swing Music. No celular, segurar a aba Biblioteca alterna para ela; no desktop, item da barra lateral. |
+| 20/12/2026 | Nada baixa sem o usuário pedir; playlist ou Favoritos baixados ficam sempre sincronizados, e uma cópia só é apagada quando nenhum item baixado precisa dela. |

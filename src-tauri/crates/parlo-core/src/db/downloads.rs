@@ -1,0 +1,492 @@
+//! Downloads for offline listening (spec 10): what the user asked to
+//! download, and the files saved for it.
+//!
+//! The user downloads *items*: a song, an album, a playlist or Favorites.
+//! Each item holds a list of songs, and a song's file is wanted while any
+//! item holds it. So a song leaving a downloaded playlist keeps its file if
+//! another downloaded item still holds it (spec 10.2). This module only
+//! keeps the books: the app downloads what [`missing_songs`] lists and
+//! deletes what [`unwanted_downloads`] lists.
+
+use std::collections::HashSet;
+
+use md5::{Digest, Md5};
+use rusqlite::{Connection, OptionalExtension, params};
+use serde::Serialize;
+
+use super::DbResult;
+
+/// What kind of thing was downloaded.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DownloadKind {
+    Song,
+    Album,
+    Playlist,
+    /// The starred songs; its item ID is always empty.
+    Favorites,
+}
+
+impl DownloadKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Song => "song",
+            Self::Album => "album",
+            Self::Playlist => "playlist",
+            Self::Favorites => "favorites",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "song" => Some(Self::Song),
+            "album" => Some(Self::Album),
+            "playlist" => Some(Self::Playlist),
+            "favorites" => Some(Self::Favorites),
+            _ => None,
+        }
+    }
+}
+
+/// A downloaded item, with how much of it is on disk.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DownloadItem {
+    pub kind: DownloadKind,
+    pub item_id: String,
+    pub added_at: i64,
+    /// Songs the item holds.
+    pub song_count: i64,
+    /// Of those, the ones already saved.
+    pub downloaded_count: i64,
+    /// Bytes of the files already saved.
+    pub size: i64,
+}
+
+impl DownloadItem {
+    pub fn is_complete(&self) -> bool {
+        self.downloaded_count >= self.song_count
+    }
+}
+
+/// A file saved for a song.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DownloadedFile {
+    pub song_id: String,
+    /// Relative to the downloads folder.
+    pub file_name: String,
+    pub size: i64,
+}
+
+/// Everything saved, for the counter of the Downloads page (spec 6.8).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DownloadTotals {
+    pub songs: i64,
+    pub size: i64,
+    /// Songs wanted but not saved yet.
+    pub pending: i64,
+}
+
+/// File name for a song, from its ID (spec 10.3): never from text the user
+/// sees, so renaming on the server breaks nothing and any ID is safe on
+/// every system. Songs of different servers live in different folders.
+pub fn file_name(song_id: &str, suffix: Option<&str>) -> String {
+    let digest = Md5::digest(song_id.as_bytes());
+    let hash: String = digest.iter().map(|b| format!("{b:02x}")).collect();
+    let suffix: String = suffix
+        .unwrap_or("")
+        .chars()
+        .filter(char::is_ascii_alphanumeric)
+        .take(8)
+        .collect::<String>()
+        .to_ascii_lowercase();
+    if suffix.is_empty() { hash } else { format!("{hash}.{suffix}") }
+}
+
+/// Starts downloading an item, or replaces the songs of one already
+/// downloaded. A song item always holds just itself.
+pub fn add_item(conn: &mut Connection, kind: DownloadKind, item_id: &str, songs: &[String], now: i64) -> DbResult<()> {
+    let tx = conn.transaction()?;
+    tx.execute(
+        "INSERT INTO download_items (kind, item_id, added_at) VALUES (?1, ?2, ?3)
+         ON CONFLICT (kind, item_id) DO NOTHING",
+        params![kind.as_str(), item_id, now],
+    )?;
+    replace_songs(&tx, kind, item_id, &item_songs(kind, item_id, songs))?;
+    tx.commit()?;
+    Ok(())
+}
+
+/// The item's songs as read again from the server (a playlist that changed,
+/// the starred songs). Does nothing for an item that is not downloaded.
+/// Returns whether the item is downloaded.
+pub fn update_item_songs(conn: &mut Connection, kind: DownloadKind, item_id: &str, songs: &[String]) -> DbResult<bool> {
+    let tx = conn.transaction()?;
+    if !item_exists(&tx, kind, item_id)? {
+        return Ok(false);
+    }
+    replace_songs(&tx, kind, item_id, &item_songs(kind, item_id, songs))?;
+    tx.commit()?;
+    Ok(true)
+}
+
+/// Adds one song to a downloaded item (e.g. added to a downloaded playlist
+/// in this app), without waiting for the next sync. Does nothing for an item
+/// that is not downloaded.
+pub fn add_song_to_item(conn: &Connection, kind: DownloadKind, item_id: &str, song_id: &str) -> DbResult<()> {
+    conn.execute(
+        "INSERT OR IGNORE INTO download_item_songs (kind, item_id, song_id)
+         SELECT kind, item_id, ?3 FROM download_items WHERE kind = ?1 AND item_id = ?2",
+        params![kind.as_str(), item_id, song_id],
+    )?;
+    Ok(())
+}
+
+/// Removes one song from a downloaded item (e.g. unstarred with Favorites
+/// downloaded). Its file goes only if no other item holds it.
+pub fn remove_song_from_item(conn: &Connection, kind: DownloadKind, item_id: &str, song_id: &str) -> DbResult<()> {
+    conn.execute(
+        "DELETE FROM download_item_songs WHERE kind = ?1 AND item_id = ?2 AND song_id = ?3",
+        params![kind.as_str(), item_id, song_id],
+    )?;
+    Ok(())
+}
+
+/// Stops downloading an item. Files that no other item holds become
+/// unwanted.
+pub fn remove_item(conn: &mut Connection, kind: DownloadKind, item_id: &str) -> DbResult<()> {
+    let tx = conn.transaction()?;
+    tx.execute("DELETE FROM download_items WHERE kind = ?1 AND item_id = ?2", params![kind.as_str(), item_id])?;
+    tx.execute("DELETE FROM download_item_songs WHERE kind = ?1 AND item_id = ?2", params![kind.as_str(), item_id])?;
+    tx.commit()?;
+    Ok(())
+}
+
+/// Stops downloading everything ("Remove all downloads", spec 6.10): every
+/// file becomes unwanted.
+pub fn remove_all_items(conn: &Connection) -> DbResult<()> {
+    conn.execute_batch("DELETE FROM download_items; DELETE FROM download_item_songs;")?;
+    Ok(())
+}
+
+/// Whether the user downloaded this item.
+pub fn is_item_downloaded(conn: &Connection, kind: DownloadKind, item_id: &str) -> DbResult<bool> {
+    item_exists(conn, kind, item_id)
+}
+
+/// One downloaded item with its progress, or `None` if it is not downloaded.
+pub fn item(conn: &Connection, kind: DownloadKind, item_id: &str) -> DbResult<Option<DownloadItem>> {
+    Ok(query_items(conn, "WHERE i.kind = ?1 AND i.item_id = ?2", params![kind.as_str(), item_id])?.pop())
+}
+
+/// Every downloaded item, last downloaded first (spec 6.8).
+pub fn items(conn: &Connection) -> DbResult<Vec<DownloadItem>> {
+    query_items(conn, "", [])
+}
+
+/// The songs to download, in the order their items were added: songs some
+/// item holds that have no file yet.
+pub fn missing_songs(conn: &Connection) -> DbResult<Vec<String>> {
+    let mut stmt = conn.prepare(
+        "SELECT s.song_id FROM download_item_songs s
+         JOIN download_items i ON i.kind = s.kind AND i.item_id = s.item_id
+         WHERE s.song_id NOT IN (SELECT song_id FROM downloads)
+         GROUP BY s.song_id
+         ORDER BY MIN(i.added_at), s.song_id",
+    )?;
+    let ids = stmt.query_map([], |row| row.get(0))?.collect::<Result<_, _>>()?;
+    Ok(ids)
+}
+
+/// Files no item holds any more: the app deletes them, then calls
+/// [`forget_download`].
+pub fn unwanted_downloads(conn: &Connection) -> DbResult<Vec<DownloadedFile>> {
+    let mut stmt = conn.prepare(
+        "SELECT song_id, file_name, size FROM downloads
+         WHERE song_id NOT IN (SELECT song_id FROM download_item_songs)
+         ORDER BY song_id",
+    )?;
+    let files = stmt.query_map([], downloaded_file_row)?.collect::<Result<_, _>>()?;
+    Ok(files)
+}
+
+/// Records a file saved for a song.
+pub fn record_download(conn: &Connection, song_id: &str, file_name: &str, size: i64, suffix: Option<&str>, now: i64) -> DbResult<()> {
+    conn.execute(
+        "INSERT INTO downloads (song_id, file_name, size, suffix, downloaded_at) VALUES (?1, ?2, ?3, ?4, ?5)
+         ON CONFLICT (song_id) DO UPDATE SET
+             file_name = excluded.file_name, size = excluded.size,
+             suffix = excluded.suffix, downloaded_at = excluded.downloaded_at",
+        params![song_id, file_name, size, suffix, now],
+    )?;
+    Ok(())
+}
+
+/// Forgets a song's file, once it was deleted (or found missing on disk).
+pub fn forget_download(conn: &Connection, song_id: &str) -> DbResult<()> {
+    conn.execute("DELETE FROM downloads WHERE song_id = ?1", [song_id])?;
+    Ok(())
+}
+
+/// The file saved for a song, if any: playback uses it instead of the
+/// server (spec 10.4).
+pub fn downloaded_file(conn: &Connection, song_id: &str) -> DbResult<Option<DownloadedFile>> {
+    let file = conn
+        .query_row("SELECT song_id, file_name, size FROM downloads WHERE song_id = ?1", [song_id], downloaded_file_row)
+        .optional()?;
+    Ok(file)
+}
+
+/// Of these songs, the ones with a file saved (the "downloaded" badge).
+pub fn downloaded_song_ids(conn: &Connection, ids: &[String]) -> DbResult<HashSet<String>> {
+    let mut stmt = conn.prepare("SELECT song_id FROM downloads WHERE song_id IN (SELECT value FROM json_each(?1))")?;
+    let json = serde_json::to_string(ids).unwrap_or_else(|_| "[]".into());
+    let ids = stmt.query_map([json], |row| row.get(0))?.collect::<Result<_, _>>()?;
+    Ok(ids)
+}
+
+/// Counter of the Downloads page and of Settings → Downloads.
+pub fn totals(conn: &Connection) -> DbResult<DownloadTotals> {
+    let (songs, size) = conn.query_row("SELECT COUNT(*), COALESCE(SUM(size), 0) FROM downloads", [], |row| {
+        Ok((row.get(0)?, row.get(1)?))
+    })?;
+    let pending = conn.query_row(
+        "SELECT COUNT(DISTINCT song_id) FROM download_item_songs
+         WHERE song_id NOT IN (SELECT song_id FROM downloads)",
+        [],
+        |row| row.get(0),
+    )?;
+    Ok(DownloadTotals { songs, size, pending })
+}
+
+fn item_songs(kind: DownloadKind, item_id: &str, songs: &[String]) -> Vec<String> {
+    match kind {
+        DownloadKind::Song => vec![item_id.to_owned()],
+        _ => songs.to_vec(),
+    }
+}
+
+fn item_exists(conn: &Connection, kind: DownloadKind, item_id: &str) -> DbResult<bool> {
+    let found = conn
+        .query_row(
+            "SELECT 1 FROM download_items WHERE kind = ?1 AND item_id = ?2",
+            params![kind.as_str(), item_id],
+            |_| Ok(()),
+        )
+        .optional()?;
+    Ok(found.is_some())
+}
+
+fn replace_songs(conn: &Connection, kind: DownloadKind, item_id: &str, songs: &[String]) -> DbResult<()> {
+    conn.execute("DELETE FROM download_item_songs WHERE kind = ?1 AND item_id = ?2", params![kind.as_str(), item_id])?;
+    let mut insert = conn.prepare(
+        "INSERT OR IGNORE INTO download_item_songs (kind, item_id, song_id) VALUES (?1, ?2, ?3)",
+    )?;
+    for song in songs {
+        insert.execute(params![kind.as_str(), item_id, song])?;
+    }
+    Ok(())
+}
+
+fn query_items(conn: &Connection, filter: &str, params: impl rusqlite::Params) -> DbResult<Vec<DownloadItem>> {
+    let mut stmt = conn.prepare(&format!(
+        "SELECT i.kind, i.item_id, i.added_at,
+                COUNT(s.song_id), COUNT(d.song_id), COALESCE(SUM(d.size), 0)
+         FROM download_items i
+         LEFT JOIN download_item_songs s ON s.kind = i.kind AND s.item_id = i.item_id
+         LEFT JOIN downloads d ON d.song_id = s.song_id
+         {filter}
+         GROUP BY i.kind, i.item_id
+         ORDER BY i.added_at DESC, i.kind, i.item_id"
+    ))?;
+    let rows = stmt.query_map(params, |row| {
+        let kind: String = row.get(0)?;
+        Ok((kind, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?))
+    })?;
+    let mut items = Vec::new();
+    for row in rows {
+        let (kind, item_id, added_at, song_count, downloaded_count, size) = row?;
+        // A kind written by a newer version of the app is skipped.
+        let Some(kind) = DownloadKind::from_name(&kind) else { continue };
+        items.push(DownloadItem { kind, item_id, added_at, song_count, downloaded_count, size });
+    }
+    Ok(items)
+}
+
+fn downloaded_file_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<DownloadedFile> {
+    Ok(DownloadedFile { song_id: row.get(0)?, file_name: row.get(1)?, size: row.get(2)? })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db::open_in_memory;
+
+    fn ids(list: &[&str]) -> Vec<String> {
+        list.iter().map(|s| s.to_string()).collect()
+    }
+
+    fn sorted(mut list: Vec<String>) -> Vec<String> {
+        list.sort();
+        list
+    }
+
+    fn save_all_missing(conn: &Connection) {
+        for id in missing_songs(conn).unwrap() {
+            record_download(conn, &id, &file_name(&id, Some("flac")), 100, Some("flac"), 1).unwrap();
+        }
+    }
+
+    #[test]
+    fn file_names_come_from_the_id_and_are_safe() {
+        let name = file_name("../a b/ç", Some("FLAC"));
+        assert!(name.ends_with(".flac"), "{name}");
+        assert!(name.chars().all(|c| c.is_ascii_alphanumeric() || c == '.'), "{name}");
+        assert_eq!(name, file_name("../a b/ç", Some("flac")));
+        assert_ne!(file_name("1", Some("mp3")), file_name("2", Some("mp3")));
+        assert!(!file_name("1", None).contains('.'));
+        assert!(!file_name("1", Some("../x")).contains('/'));
+    }
+
+    #[test]
+    fn a_new_item_lists_its_songs_as_missing() {
+        let mut conn = open_in_memory().unwrap();
+        add_item(&mut conn, DownloadKind::Album, "al1", &ids(&["s1", "s2"]), 10).unwrap();
+        assert_eq!(missing_songs(&conn).unwrap(), ids(&["s1", "s2"]));
+
+        record_download(&conn, "s1", "x.flac", 300, Some("flac"), 11).unwrap();
+        assert_eq!(missing_songs(&conn).unwrap(), ids(&["s2"]));
+
+        let item = item(&conn, DownloadKind::Album, "al1").unwrap().unwrap();
+        assert_eq!((item.song_count, item.downloaded_count, item.size), (2, 1, 300));
+        assert!(!item.is_complete());
+    }
+
+    #[test]
+    fn a_song_item_holds_only_itself() {
+        let mut conn = open_in_memory().unwrap();
+        add_item(&mut conn, DownloadKind::Song, "s9", &ids(&["other"]), 1).unwrap();
+        assert_eq!(missing_songs(&conn).unwrap(), ids(&["s9"]));
+    }
+
+    #[test]
+    fn songs_are_downloaded_in_the_order_items_were_added() {
+        let mut conn = open_in_memory().unwrap();
+        add_item(&mut conn, DownloadKind::Playlist, "p2", &ids(&["b"]), 20).unwrap();
+        add_item(&mut conn, DownloadKind::Playlist, "p1", &ids(&["c", "a"]), 10).unwrap();
+        assert_eq!(missing_songs(&conn).unwrap(), ids(&["a", "c", "b"]));
+    }
+
+    #[test]
+    fn a_song_leaving_a_playlist_is_unwanted_unless_another_item_holds_it() {
+        let mut conn = open_in_memory().unwrap();
+        add_item(&mut conn, DownloadKind::Playlist, "p1", &ids(&["s1", "s2", "s3"]), 1).unwrap();
+        add_item(&mut conn, DownloadKind::Playlist, "p2", &ids(&["s2"]), 2).unwrap();
+        add_item(&mut conn, DownloadKind::Song, "s3", &[], 3).unwrap();
+        save_all_missing(&conn);
+
+        // The playlist changed on the server: every song left it.
+        assert!(update_item_songs(&mut conn, DownloadKind::Playlist, "p1", &ids(&["s4"])).unwrap());
+
+        let unwanted: Vec<String> = unwanted_downloads(&conn).unwrap().into_iter().map(|f| f.song_id).collect();
+        assert_eq!(unwanted, ids(&["s1"]), "s2 is in p2 and s3 was downloaded by itself");
+        assert_eq!(missing_songs(&conn).unwrap(), ids(&["s4"]));
+    }
+
+    #[test]
+    fn removing_an_item_frees_only_the_songs_no_other_item_holds() {
+        let mut conn = open_in_memory().unwrap();
+        add_item(&mut conn, DownloadKind::Album, "al1", &ids(&["s1", "s2"]), 1).unwrap();
+        add_item(&mut conn, DownloadKind::Favorites, "", &ids(&["s2"]), 2).unwrap();
+        save_all_missing(&conn);
+
+        remove_item(&mut conn, DownloadKind::Album, "al1").unwrap();
+        let unwanted: Vec<String> = unwanted_downloads(&conn).unwrap().into_iter().map(|f| f.song_id).collect();
+        assert_eq!(unwanted, ids(&["s1"]));
+        assert!(!is_item_downloaded(&conn, DownloadKind::Album, "al1").unwrap());
+
+        forget_download(&conn, "s1").unwrap();
+        assert!(unwanted_downloads(&conn).unwrap().is_empty());
+        assert!(downloaded_file(&conn, "s1").unwrap().is_none());
+        assert!(downloaded_file(&conn, "s2").unwrap().is_some());
+    }
+
+    #[test]
+    fn updating_an_item_that_is_not_downloaded_does_nothing() {
+        let mut conn = open_in_memory().unwrap();
+        assert!(!update_item_songs(&mut conn, DownloadKind::Playlist, "p1", &ids(&["s1"])).unwrap());
+        add_song_to_item(&conn, DownloadKind::Playlist, "p1", "s1").unwrap();
+        assert!(missing_songs(&conn).unwrap().is_empty());
+        assert!(items(&conn).unwrap().is_empty());
+    }
+
+    #[test]
+    fn songs_can_join_and_leave_a_downloaded_item_one_at_a_time() {
+        let mut conn = open_in_memory().unwrap();
+        add_item(&mut conn, DownloadKind::Favorites, "", &ids(&["s1"]), 1).unwrap();
+        add_song_to_item(&conn, DownloadKind::Favorites, "", "s2").unwrap();
+        add_song_to_item(&conn, DownloadKind::Favorites, "", "s2").unwrap();
+        assert_eq!(sorted(missing_songs(&conn).unwrap()), ids(&["s1", "s2"]));
+
+        save_all_missing(&conn);
+        remove_song_from_item(&conn, DownloadKind::Favorites, "", "s1").unwrap();
+        let unwanted: Vec<String> = unwanted_downloads(&conn).unwrap().into_iter().map(|f| f.song_id).collect();
+        assert_eq!(unwanted, ids(&["s1"]));
+    }
+
+    #[test]
+    fn items_are_listed_last_downloaded_first_with_their_progress() {
+        let mut conn = open_in_memory().unwrap();
+        add_item(&mut conn, DownloadKind::Album, "al1", &ids(&["s1", "s2"]), 1).unwrap();
+        add_item(&mut conn, DownloadKind::Playlist, "p1", &ids(&["s2", "s3"]), 2).unwrap();
+        record_download(&conn, "s2", "f", 50, None, 3).unwrap();
+
+        let listed = items(&conn).unwrap();
+        assert_eq!(listed.iter().map(|i| i.item_id.as_str()).collect::<Vec<_>>(), ["p1", "al1"]);
+        assert_eq!((listed[0].song_count, listed[0].downloaded_count, listed[0].size), (2, 1, 50));
+        assert_eq!(listed[0].kind, DownloadKind::Playlist);
+    }
+
+    #[test]
+    fn downloading_an_item_again_keeps_its_date() {
+        let mut conn = open_in_memory().unwrap();
+        add_item(&mut conn, DownloadKind::Album, "al1", &ids(&["s1"]), 1).unwrap();
+        add_item(&mut conn, DownloadKind::Album, "al1", &ids(&["s1", "s2"]), 9).unwrap();
+        let item = item(&conn, DownloadKind::Album, "al1").unwrap().unwrap();
+        assert_eq!((item.added_at, item.song_count), (1, 2));
+    }
+
+    #[test]
+    fn totals_count_files_size_and_pending_songs() {
+        let mut conn = open_in_memory().unwrap();
+        add_item(&mut conn, DownloadKind::Playlist, "p1", &ids(&["s1", "s2", "s3"]), 1).unwrap();
+        record_download(&conn, "s1", "a", 1000, None, 2).unwrap();
+        record_download(&conn, "s2", "b", 500, None, 2).unwrap();
+        assert_eq!(totals(&conn).unwrap(), DownloadTotals { songs: 2, size: 1500, pending: 1 });
+        assert_eq!(downloaded_song_ids(&conn, &ids(&["s1", "s3", "x"])).unwrap(), HashSet::from(["s1".to_string()]));
+    }
+
+    #[test]
+    fn removing_everything_makes_every_file_unwanted() {
+        let mut conn = open_in_memory().unwrap();
+        add_item(&mut conn, DownloadKind::Album, "al1", &ids(&["s1"]), 1).unwrap();
+        add_item(&mut conn, DownloadKind::Song, "s2", &[], 1).unwrap();
+        save_all_missing(&conn);
+        remove_all_items(&conn).unwrap();
+        assert_eq!(unwanted_downloads(&conn).unwrap().len(), 2);
+        assert!(items(&conn).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_library_rebuild_does_not_touch_downloads() {
+        let mut conn = open_in_memory().unwrap();
+        add_item(&mut conn, DownloadKind::Playlist, "p1", &ids(&["s1"]), 1).unwrap();
+        save_all_missing(&conn);
+        crate::db::library::begin_full_sync(&conn).unwrap();
+        crate::db::library::finish_rebuild(&mut conn, None, 5).unwrap();
+        assert!(unwanted_downloads(&conn).unwrap().is_empty());
+        assert_eq!(items(&conn).unwrap().len(), 1);
+    }
+}

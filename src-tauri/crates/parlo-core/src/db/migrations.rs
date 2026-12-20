@@ -36,6 +36,7 @@ const MIGRATIONS: &[Migration] = &[
         then: Some(super::search::fill_search_columns),
     },
     Migration { sql: include_str!("migrations/010_search_index.sql"), then: None },
+    Migration { sql: include_str!("migrations/011_downloads.sql"), then: None },
 ];
 
 /// Applies every migration newer than the database, each in its own transaction.
