@@ -166,6 +166,7 @@ pub fn run() {
             commands::remove_download,
             commands::get_download_items,
             commands::get_download_totals,
+            commands::get_downloaded_song_ids,
             commands::is_navidrome,
             commands::open_in_navidrome,
             commands::get_lyrics,

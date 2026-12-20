@@ -16,6 +16,8 @@
   import Clock3 from "@lucide/svelte/icons/clock-3";
   import Ellipsis from "@lucide/svelte/icons/ellipsis";
   import Heart from "@lucide/svelte/icons/heart";
+  import ArrowDownToLine from "@lucide/svelte/icons/arrow-down-to-line";
+  import { isSongDownloaded } from "#lib/downloads.svelte.ts";
   import Pause from "@lucide/svelte/icons/pause";
   import Play from "@lucide/svelte/icons/play";
   import { onDestroy, untrack } from "svelte";
@@ -340,7 +342,11 @@
         <span class="cover"><Cover id={song.coverArt} size={coverSize} radius="var(--radius-sm)" /></span>
       {/if}
       <span class="text">
-        <span class="title" title={song.title}>{song.title}</span>
+        <span class="title" title={song.title}
+          >{#if isSongDownloaded(song.id)}<span class="downloaded" role="img" aria-label={m.download_badge()}
+              ><ArrowDownToLine size={12} strokeWidth={2.5} /></span
+            >{/if}{song.title}</span
+        >
         {#if song.artist && (layout.phone || artistBelow(song))}
           <span class="subtitle" title={song.artist}>
             {#if song.artistId}
@@ -627,6 +633,19 @@
   .title {
     font-size: 14px;
     font-weight: var(--font-weight-medium);
+  }
+
+  /* Spec 10.1: the song has a file saved on this device. */
+  .downloaded {
+    display: inline-grid;
+    place-items: center;
+    width: 16px;
+    height: 16px;
+    margin-right: var(--space-1);
+    border-radius: var(--radius-pill);
+    background: var(--color-accent);
+    color: var(--color-text);
+    vertical-align: -2px;
   }
 
   .subtitle {

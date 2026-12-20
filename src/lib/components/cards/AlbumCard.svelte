@@ -3,6 +3,8 @@
   // the artist's name opens the artist. "..." and a right click open its
   // menu (spec 8.1).
   import Heart from "@lucide/svelte/icons/heart";
+  import ArrowDownToLine from "@lucide/svelte/icons/arrow-down-to-line";
+  import { downloadedItem } from "#lib/downloads.svelte.ts";
   import { playAlbum, type AlbumCard } from "#lib/api.ts";
   import Cover from "#lib/components/Cover.svelte";
   import MoreButton from "#lib/components/cards/MoreButton.svelte";
@@ -48,6 +50,11 @@
     {#if album.starred}
       <span class="badge" role="img" aria-label={m.card_starred()} title={m.card_starred()}>
         <Heart size={12} fill="currentColor" />
+      </span>
+    {/if}
+    {#if downloadedItem("album", album.id)}
+      <span class="badge download" role="img" aria-label={m.download_badge()} title={m.download_badge()}>
+        <ArrowDownToLine size={12} strokeWidth={2.5} />
       </span>
     {/if}
     <PlayButton
@@ -99,6 +106,13 @@
     background: var(--color-scrim);
     color: var(--color-text);
     pointer-events: none;
+  }
+
+  /* Spec 10.1: the album is downloaded. Top left, the heart is top right. */
+  .badge.download {
+    right: auto;
+    left: var(--space-2);
+    background: var(--color-accent);
   }
 
   .label {

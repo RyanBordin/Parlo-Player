@@ -974,6 +974,10 @@ export function getDownloadTotals(): Promise<DownloadTotals> {
   return invoke("get_download_totals");
 }
 
+export function getDownloadedSongIds(): Promise<string[]> {
+  return invoke("get_downloaded_song_ids");
+}
+
 export const SAVE_PROGRESS_EVENT = "save-progress";
 export const SAVE_FINISHED_EVENT = "save-finished";
 

@@ -247,6 +247,13 @@ pub fn downloaded_song_ids(conn: &Connection, ids: &[String]) -> DbResult<HashSe
     Ok(ids)
 }
 
+/// Every song with a file saved: the "downloaded" badge of the lists.
+pub fn all_downloaded_song_ids(conn: &Connection) -> DbResult<Vec<String>> {
+    let mut stmt = conn.prepare("SELECT song_id FROM downloads ORDER BY song_id")?;
+    let ids = stmt.query_map([], |row| row.get(0))?.collect::<Result<_, _>>()?;
+    Ok(ids)
+}
+
 /// Counter of the Downloads page and of Settings → Downloads.
 pub fn totals(conn: &Connection) -> DbResult<DownloadTotals> {
     let (songs, size) = conn.query_row("SELECT COUNT(*), COALESCE(SUM(size), 0) FROM downloads", [], |row| {
@@ -466,6 +473,7 @@ mod tests {
         record_download(&conn, "s2", "b", 500, None, 2).unwrap();
         assert_eq!(totals(&conn).unwrap(), DownloadTotals { songs: 2, size: 1500, pending: 1 });
         assert_eq!(downloaded_song_ids(&conn, &ids(&["s1", "s3", "x"])).unwrap(), HashSet::from(["s1".to_string()]));
+        assert_eq!(all_downloaded_song_ids(&conn).unwrap(), ids(&["s1", "s2"]));
     }
 
     #[test]

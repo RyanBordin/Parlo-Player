@@ -1381,6 +1381,13 @@ pub async fn get_download_items(state: State<'_, Arc<AppState>>) -> Result<Vec<D
     run_blocking(move || db_downloads::items(&db::open(&active.db_path)?)).await
 }
 
+/// Every song with a file saved, for the "downloaded" badge (spec 10.1).
+#[tauri::command]
+pub async fn get_downloaded_song_ids(state: State<'_, Arc<AppState>>) -> Result<Vec<String>, CommandError> {
+    let active = state.active().ok_or(CommandError::NotLoggedIn)?;
+    run_blocking(move || db_downloads::all_downloaded_song_ids(&db::open(&active.db_path)?)).await
+}
+
 /// Songs and bytes downloaded, and songs still waiting (spec 6.8).
 #[tauri::command]
 pub async fn get_download_totals(state: State<'_, Arc<AppState>>) -> Result<DownloadTotals, CommandError> {

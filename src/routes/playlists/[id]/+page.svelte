@@ -65,6 +65,7 @@
     <!-- No heart: the API has no favorite playlists. -->
     <CollectionActions
       disabled={shownIds.length === 0}
+      download={{ kind: "playlist", id: playlist.id }}
       onplay={() => playContext(shownIds, 0, playlist.name).catch(showError)}
       onmix={() => playMix(shownIds, m.mix_context({ origin: playlist.name })).catch(showError)}
       onmore={(event) => openMenu(event, () => playlistMenuById(playlist))}

@@ -8,6 +8,7 @@
   import { playContext, playMix } from "#lib/api.ts";
   import TrackTable from "#lib/components/TrackTable.svelte";
   import MixIcon from "#lib/components/icons/MixIcon.svelte";
+  import DownloadButton from "#lib/components/collection/DownloadButton.svelte";
   import AlbumCard from "#lib/components/cards/AlbumCard.svelte";
   import ArtistCard from "#lib/components/cards/ArtistCard.svelte";
   import Carousel from "#lib/components/cards/Carousel.svelte";
@@ -96,6 +97,8 @@
           <MixIcon size={16} />
           {m.awesome_mix()}
         </button>
+        <!-- Spec 10.1: the favorite songs, kept in sync once downloaded. -->
+        <DownloadButton kind="favorites" id="" size={40} disabled={starredIds.length === 0} />
       </div>
     {/if}
   </header>
@@ -188,6 +191,7 @@
 
   .buttons {
     display: flex;
+    align-items: center;
     flex-wrap: wrap;
     gap: var(--space-2);
   }
