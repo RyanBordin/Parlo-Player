@@ -6,15 +6,18 @@ import {
   downloadItem,
   getDownloadItems,
   getDownloadTotals,
+  getDownloadedSongIds,
   removeDownload,
   type DownloadItem,
   type DownloadKind,
   type DownloadTotals,
 } from "#lib/api.ts";
 
-export const downloads = $state<{ items: DownloadItem[]; totals: DownloadTotals | null }>({
+export const downloads = $state<{ items: DownloadItem[]; totals: DownloadTotals | null; songIds: Set<string> }>({
   items: [],
   totals: null,
+  /** Songs with a file saved: the "downloaded" badge. */
+  songIds: new Set(),
 });
 
 /** Several changes in a row (each file saved) are read once. */
@@ -36,15 +39,20 @@ export function listenToDownloads(): Promise<void> {
 }
 
 export async function refreshDownloads(): Promise<void> {
-  const [items, totals] = await Promise.all([getDownloadItems(), getDownloadTotals()]);
+  const [items, totals, songIds] = await Promise.all([getDownloadItems(), getDownloadTotals(), getDownloadedSongIds()]);
   downloads.items = items;
   downloads.totals = totals;
+  downloads.songIds = new Set(songIds);
 }
 
 /** The item as downloaded, if the user downloaded it. */
 export function downloadedItem(kind: DownloadKind, itemId: string): DownloadItem | undefined {
   const id = kind === "favorites" ? "" : itemId;
   return downloads.items.find((item) => item.kind === kind && item.itemId === id);
+}
+
+export function isSongDownloaded(id: string): boolean {
+  return downloads.songIds.has(id);
 }
 
 export async function startDownload(kind: DownloadKind, itemId: string): Promise<void> {

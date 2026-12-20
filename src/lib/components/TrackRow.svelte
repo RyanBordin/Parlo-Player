@@ -5,6 +5,8 @@
   // menu (spec 8.1).
   import Ellipsis from "@lucide/svelte/icons/ellipsis";
   import Play from "@lucide/svelte/icons/play";
+  import ArrowDownToLine from "@lucide/svelte/icons/arrow-down-to-line";
+  import { isSongDownloaded } from "#lib/downloads.svelte.ts";
   import type { SongSummary } from "#lib/api.ts";
   import Cover from "#lib/components/Cover.svelte";
   import { openSongsMenu } from "#lib/menu/menus.ts";
@@ -59,7 +61,9 @@
   <span class="text">
     <!-- Its ::after covers the whole line, so a click anywhere plays. -->
     <button type="button" class="title" onclick={onplay} aria-label={m.card_play({ name: song.title })} title={song.title}>
-      {song.title}
+      {#if isSongDownloaded(song.id)}<span class="downloaded" role="img" aria-label={m.download_badge()}
+          ><ArrowDownToLine size={12} strokeWidth={2.5} /></span
+        >{/if}{song.title}
     </button>
     {#if subtitle}
       <span class="subtitle" title={subtitle}>
@@ -243,5 +247,18 @@
   .subtitle a:hover {
     color: var(--color-text);
     text-decoration: underline;
+  }
+
+  /* Spec 10.1: the song has a file saved on this device. */
+  .downloaded {
+    display: inline-grid;
+    place-items: center;
+    width: 16px;
+    height: 16px;
+    margin-right: var(--space-1);
+    border-radius: var(--radius-pill);
+    background: var(--color-accent);
+    color: var(--color-text);
+    vertical-align: -2px;
   }
 </style>

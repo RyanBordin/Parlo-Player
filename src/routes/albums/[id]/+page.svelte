@@ -93,6 +93,7 @@
     <CollectionActions
       disabled={shownIds.length === 0}
       starred={album.starred}
+      download={{ kind: "album", id: album.id }}
       onplay={() => playContext(shownIds, 0, album.name).catch(showError)}
       onmix={() => playMix(shownIds, m.mix_context({ origin: album.name })).catch(showError)}
       onstar={toggleStar}
