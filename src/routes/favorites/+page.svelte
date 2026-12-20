@@ -13,6 +13,7 @@
   import ArtistCard from "#lib/components/cards/ArtistCard.svelte";
   import Carousel from "#lib/components/cards/Carousel.svelte";
   import TrackCard from "#lib/components/cards/TrackCard.svelte";
+  import { connection } from "#lib/connection.svelte.ts";
   import { describeError, type ErrorMessage } from "#lib/errors.ts";
   import { dropUnstarred, favorites, favoritesCount, isStarredNow, refreshFavorites } from "#lib/favorites.svelte.ts";
   import { openSongsMenu } from "#lib/menu/menus.ts";
@@ -43,6 +44,8 @@
   // other apps. After each sync: read again, keeping the songs unstarred here.
   let opened = false;
   $effect(() => {
+    // Offline mode shows only what is downloaded (spec 10.4): read again when it changes.
+    void connection.offline;
     void syncState.finishedCount;
     refreshFavorites(opened);
     if (!opened) startLightSync();

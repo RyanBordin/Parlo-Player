@@ -3,6 +3,7 @@
   // A right click on a playlist opens its menu (spec 8.1).
   import Plus from "@lucide/svelte/icons/plus";
   import { page } from "$app/state";
+  import { connection } from "#lib/connection.svelte.ts";
   import { showDialog } from "#lib/menu/dialogs.svelte.ts";
   import { openMenu } from "#lib/menu/menu.svelte.ts";
   import { playlistMenu } from "#lib/menu/menus.ts";
@@ -12,6 +13,8 @@
 
   // On open and after every sync (playlists come with the light sync).
   $effect(() => {
+    // Offline mode shows only what is downloaded (spec 10.4): read again when it changes.
+    void connection.offline;
     void syncState.finishedCount;
     loadPlaylists();
   });

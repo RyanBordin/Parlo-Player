@@ -7,6 +7,7 @@
   import { onDestroy } from "svelte";
   import { playContext, playMix } from "#lib/api.ts";
   import TrackList from "#lib/components/TrackList.svelte";
+  import { connection } from "#lib/connection.svelte.ts";
   import { describeError, type ErrorMessage } from "#lib/errors.ts";
   import { dropUnstarred, favorites, favoritesCount, isStarredNow, refreshFavorites } from "#lib/favorites.svelte.ts";
   import { m } from "#lib/paraglide/messages.js";
@@ -25,6 +26,8 @@
   // other apps. After each sync: read again, keeping the songs unstarred here.
   let opened = false;
   $effect(() => {
+    // Offline mode shows only what is downloaded (spec 10.4): read again when it changes.
+    void connection.offline;
     void syncState.finishedCount;
     refreshFavorites(opened);
     if (!opened) startLightSync();

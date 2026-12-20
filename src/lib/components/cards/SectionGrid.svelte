@@ -4,6 +4,7 @@
   // batches as the end comes into view.
   import type { HomeSection } from "#lib/api.ts";
   import HomeItemCard from "#lib/components/cards/HomeItemCard.svelte";
+  import { connection } from "#lib/connection.svelte.ts";
   import { describeError, type ErrorMessage } from "#lib/errors.ts";
   import { GRID_BATCH, refreshSection, sections } from "#lib/home.svelte.ts";
   import { m } from "#lib/paraglide/messages.js";
@@ -35,6 +36,8 @@
 
   // On open and after every sync.
   $effect(() => {
+    // Offline mode shows only what is downloaded (spec 10.4): read again when it changes.
+    void connection.offline;
     void syncState.finishedCount;
     if (!known) return;
     error = null;

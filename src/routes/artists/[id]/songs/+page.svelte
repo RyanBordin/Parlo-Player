@@ -8,6 +8,7 @@
   import { playContext, playMix } from "#lib/api.ts";
   import { artistSongs, loadArtistAbout, loadArtistPage } from "#lib/artist-page.svelte.ts";
   import TrackList from "#lib/components/TrackList.svelte";
+  import { connection } from "#lib/connection.svelte.ts";
   import { describeError, type ErrorMessage } from "#lib/errors.ts";
   import { formatSongCount } from "#lib/format.ts";
   import { artistAbouts, artistPages } from "#lib/page-cache.svelte.ts";
@@ -23,6 +24,8 @@
 
   // On open (the artist page's copy shows meanwhile) and after every sync.
   $effect(() => {
+    // Offline mode shows only what is downloaded (spec 10.4): read again when it changes.
+    void connection.offline;
     void syncState.finishedCount;
     const artistId = id;
     error = null;

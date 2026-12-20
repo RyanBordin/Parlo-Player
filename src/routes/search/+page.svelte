@@ -11,6 +11,7 @@
   import ArtistCard from "#lib/components/cards/ArtistCard.svelte";
   import CardGrid from "#lib/components/cards/CardGrid.svelte";
   import SearchTop from "#lib/components/search/SearchTop.svelte";
+  import { connection } from "#lib/connection.svelte.ts";
   import type { ColumnId, TableRow } from "#lib/track-columns.ts";
   import { describeError, type ErrorMessage } from "#lib/errors.ts";
   import { openSongsMenu, songById } from "#lib/menu/menus.ts";
@@ -53,12 +54,16 @@
   let songRows = $derived((results?.songIds ?? []).map((_, index): TableRow => ({ kind: "song", index })));
   let shownQuery = $derived(query.trim());
 
-  // On each search, and again after every sync.
+  // On each search, and again after every sync and when offline mode
+  // starts or ends (offline, only what is downloaded is found, spec 10.4).
   let lastSync = syncState.finishedCount;
+  let lastOffline = connection.offline;
   $effect(() => {
     const finished = syncState.finishedCount;
-    const fresh = finished !== lastSync;
+    const offline = connection.offline;
+    const fresh = finished !== lastSync || offline !== lastOffline;
     lastSync = finished;
+    lastOffline = offline;
     if (!blank) runSearch(query, fresh);
   });
 

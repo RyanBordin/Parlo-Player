@@ -5,6 +5,7 @@
   import CollectionActions from "#lib/components/collection/CollectionActions.svelte";
   import CollectionHeader from "#lib/components/collection/CollectionHeader.svelte";
   import TrackList from "#lib/components/TrackList.svelte";
+  import { connection } from "#lib/connection.svelte.ts";
   import { describeError, type ErrorMessage } from "#lib/errors.ts";
   import { formatDate, formatSongCount, formatTotalDuration } from "#lib/format.ts";
   import { openMenu } from "#lib/menu/menu.svelte.ts";
@@ -25,6 +26,8 @@
 
   // On open (the last copy shows meanwhile) and after every sync.
   $effect(() => {
+    // Offline mode shows only what is downloaded (spec 10.4): read again when it changes.
+    void connection.offline;
     void syncState.finishedCount;
     const albumId = id;
     error = null;

@@ -6,6 +6,7 @@
   import MixIcon from "#lib/components/icons/MixIcon.svelte";
   import { playContext, playMix, type SongSortKey } from "#lib/api.ts";
   import ColumnPicker from "#lib/components/ColumnPicker.svelte";
+  import { connection } from "#lib/connection.svelte.ts";
   import { layout } from "#lib/shell/phone.svelte.ts";
   import ListSearch from "#lib/components/ListSearch.svelte";
   import SortSelect from "#lib/components/SortSelect.svelte";
@@ -86,6 +87,8 @@
   // On open (the last list shows meanwhile), and after every sync.
   let opened = false;
   $effect(() => {
+    // Offline mode shows only what is downloaded (spec 10.4): read again when it changes.
+    void connection.offline;
     void syncState.finishedCount;
     if (opened) reloadSongs();
     else refreshSongs("open", openedAt);

@@ -19,6 +19,7 @@
   import CardGrid from "#lib/components/cards/CardGrid.svelte";
   import ListSearch from "#lib/components/ListSearch.svelte";
   import SortSelect from "#lib/components/SortSelect.svelte";
+  import { connection } from "#lib/connection.svelte.ts";
   import { describeError, type ErrorMessage } from "#lib/errors.ts";
   import { formatNumber } from "#lib/format.ts";
   import { m } from "#lib/paraglide/messages.js";
@@ -58,6 +59,8 @@
 
   // On open (the last list shows meanwhile) and after every sync.
   $effect(() => {
+    // Offline mode shows only what is downloaded (spec 10.4): read again when it changes.
+    void connection.offline;
     void syncState.finishedCount;
     refreshArtists();
   });
