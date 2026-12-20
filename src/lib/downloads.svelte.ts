@@ -7,17 +7,28 @@ import {
   getDownloadItems,
   getDownloadTotals,
   getDownloadedSongIds,
+  getDownloadStatus,
   removeDownload,
+  setDownloadsPaused,
+  setNetworkMetered,
   type DownloadItem,
   type DownloadKind,
+  type DownloadStatus,
   type DownloadTotals,
 } from "#lib/api.ts";
 
-export const downloads = $state<{ items: DownloadItem[]; totals: DownloadTotals | null; songIds: Set<string> }>({
+export const downloads = $state<{
+  items: DownloadItem[];
+  totals: DownloadTotals | null;
+  songIds: Set<string>;
+  status: DownloadStatus | null;
+}>({
   items: [],
   totals: null,
   /** Songs with a file saved: the "downloaded" badge. */
   songIds: new Set(),
+  /** Paused, waiting for Wi-Fi or for space; the free space. */
+  status: null,
 });
 
 /** Several changes in a row (each file saved) are read once. */
@@ -33,16 +44,47 @@ export function listenToDownloads(): Promise<void> {
       clearTimeout(refreshTimer);
       refreshTimer = setTimeout(refreshDownloads, REFRESH_MS);
     });
+    watchNetwork();
     await refreshDownloads();
   })();
   return listening;
 }
 
 export async function refreshDownloads(): Promise<void> {
-  const [items, totals, songIds] = await Promise.all([getDownloadItems(), getDownloadTotals(), getDownloadedSongIds()]);
+  const [items, totals, songIds, status] = await Promise.all([
+    getDownloadItems(),
+    getDownloadTotals(),
+    getDownloadedSongIds(),
+    getDownloadStatus(),
+  ]);
   downloads.items = items;
   downloads.totals = totals;
   downloads.songIds = new Set(songIds);
+  downloads.status = status;
+}
+
+/** "Pause" / "Resume" of the Downloads page. */
+export async function pauseDownloads(paused: boolean): Promise<void> {
+  await setDownloadsPaused(paused);
+  await refreshDownloads();
+}
+
+/** Android's web view tells the connection type (Network Information API). */
+type Connection = EventTarget & { type?: string };
+
+/**
+ * "Wi-Fi only" (spec 6.10): tells the backend whenever the phone moves
+ * between Wi-Fi and mobile data. Where the type is unknown (desktop), the
+ * network counts as not metered.
+ */
+function watchNetwork(): void {
+  const connection = (navigator as Navigator & { connection?: Connection }).connection;
+  if (!connection) return;
+  const report = () => {
+    setNetworkMetered(connection.type === "cellular").catch((e) => console.error("downloads: could not report the network", e));
+  };
+  connection.addEventListener("change", report);
+  report();
 }
 
 /** The item as downloaded, if the user downloaded it. */

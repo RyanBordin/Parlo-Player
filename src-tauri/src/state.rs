@@ -21,12 +21,18 @@ pub struct ActiveLibrary {
 }
 
 impl ActiveLibrary {
-    /// Where the offline downloads of this server + user live (spec 10.3):
-    /// `{local data dir}/downloads/{database name}/`, next to `libraries/`.
-    pub fn downloads_dir(&self) -> PathBuf {
-        let name = self.db_path.file_stem().unwrap_or_default();
+    /// Where the offline downloads of every account live by default (spec
+    /// 10.3): `{local data dir}/downloads/`, next to `libraries/`.
+    pub fn default_downloads_base(&self) -> PathBuf {
         let data_dir = self.db_path.parent().and_then(|p| p.parent()).unwrap_or(std::path::Path::new("."));
-        data_dir.join("downloads").join(name)
+        data_dir.join("downloads")
+    }
+
+    /// The folder of this server + user's downloads: `{base}/{database name}/`,
+    /// in the folder chosen in the settings or the default one.
+    pub fn downloads_dir(&self, chosen_base: Option<&str>) -> PathBuf {
+        let base = chosen_base.map(PathBuf::from).unwrap_or_else(|| self.default_downloads_base());
+        base.join(self.db_path.file_stem().unwrap_or_default())
     }
 }
 
@@ -93,7 +99,8 @@ mod tests {
             client: Arc::new(SubsonicClient::new("http://localhost:4533", "u", "p").unwrap()),
             db_path: PathBuf::from("data").join("libraries").join("u@host-1a2b.db"),
         };
-        assert_eq!(library.downloads_dir(), PathBuf::from("data").join("downloads").join("u@host-1a2b"));
+        assert_eq!(library.downloads_dir(None), PathBuf::from("data").join("downloads").join("u@host-1a2b"));
+        assert_eq!(library.downloads_dir(Some("music")), PathBuf::from("music").join("u@host-1a2b"));
     }
 
     #[test]

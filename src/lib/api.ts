@@ -354,6 +354,12 @@ export type AppSettings = {
   coverCacheMb: number;
   /** Now Playing: a soft glow of the cover behind it (spec 4.4). */
   nowPlayingBackdrop: boolean;
+  /** Quality of the offline downloads, apart from streaming (spec 6.10). */
+  download: StreamQuality;
+  /** Android only: downloads wait for Wi-Fi. */
+  downloadWifiOnly: boolean;
+  /** Desktop only: the downloads folder; `null` for the default one. Changed only by `chooseDownloadsFolder`. */
+  downloadsFolder: string | null;
 };
 
 /** Streaming quality (spec 6.10). Mirrors `StreamQuality` in src-tauri/src/settings.rs. */
@@ -981,6 +987,41 @@ export function getDownloadTotals(): Promise<DownloadTotals> {
 
 export function getDownloadedSongIds(): Promise<string[]> {
   return invoke("get_downloaded_song_ids");
+}
+
+/** Why the downloads wait, and the disk. Mirrors `DownloadStatus` in src-tauri/src/offline.rs. */
+export type DownloadStatus = {
+  paused: boolean;
+  /** Android, "Wi-Fi only", on mobile data. */
+  waitingForWifi: boolean;
+  /** Less than 1 GB free: the downloads stop. */
+  lowSpace: boolean;
+  /** Free bytes on the disk of the downloads folder, if known. */
+  freeBytes: number | null;
+  /** This account's downloads folder. */
+  folder: string;
+};
+
+export function getDownloadStatus(): Promise<DownloadStatus> {
+  return invoke("get_download_status");
+}
+
+export function setDownloadsPaused(paused: boolean): Promise<void> {
+  return invoke("set_downloads_paused", { paused });
+}
+
+/** Whether the phone is on mobile data ("Wi-Fi only"). */
+export function setNetworkMetered(metered: boolean): Promise<void> {
+  return invoke("set_network_metered", { metered });
+}
+
+export function removeAllDownloads(): Promise<void> {
+  return invoke("remove_all_downloads");
+}
+
+/** Desktop: asks for a folder and moves the downloads there; `reset` goes back to the default one. `null`: dialog closed. */
+export function chooseDownloadsFolder(reset: boolean): Promise<DownloadStatus | null> {
+  return invoke("choose_downloads_folder", { reset });
 }
 
 export const SAVE_PROGRESS_EVENT = "save-progress";

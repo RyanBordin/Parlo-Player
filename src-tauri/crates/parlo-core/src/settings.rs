@@ -188,6 +188,17 @@ pub struct AppSettings {
     /// Now Playing: a soft glow of the cover behind it (spec 4.4, 6.10).
     #[serde(deserialize_with = "lenient")]
     pub now_playing_backdrop: bool,
+    /// Quality of the offline downloads (spec 6.10), apart from streaming.
+    /// Applies to the next downloads.
+    #[serde(deserialize_with = "lenient")]
+    pub download: StreamQuality,
+    /// Android only: downloads wait for Wi-Fi (spec 6.10).
+    #[serde(deserialize_with = "lenient")]
+    pub download_wifi_only: bool,
+    /// Desktop only: the folder of the offline downloads; `None` for the
+    /// default one in the app's data folder (spec 10.3).
+    #[serde(deserialize_with = "lenient")]
+    pub downloads_folder: Option<String>,
 }
 
 impl Default for AppSettings {
@@ -208,6 +219,9 @@ impl Default for AppSettings {
             stream: StreamQuality::default(),
             cover_cache_mb: DEFAULT_COVER_CACHE_MB,
             now_playing_backdrop: true,
+            download: StreamQuality::default(),
+            download_wifi_only: true,
+            downloads_folder: None,
         }
     }
 }
@@ -228,6 +242,12 @@ impl AppSettings {
         }
         if !BIT_RATES.contains(&self.stream.max_bit_rate) {
             self.stream.max_bit_rate = DEFAULT_BIT_RATE;
+        }
+        if !BIT_RATES.contains(&self.download.max_bit_rate) {
+            self.download.max_bit_rate = DEFAULT_BIT_RATE;
+        }
+        if self.downloads_folder.as_deref().is_some_and(|folder| folder.trim().is_empty()) {
+            self.downloads_folder = None;
         }
         if !COVER_CACHE_SIZES.contains(&self.cover_cache_mb) {
             self.cover_cache_mb = DEFAULT_COVER_CACHE_MB;

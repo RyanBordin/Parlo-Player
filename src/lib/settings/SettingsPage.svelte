@@ -14,6 +14,7 @@
   import { m } from "#lib/paraglide/messages.js";
   import ActionSetting from "#lib/settings/ActionSetting.svelte";
   import AppearanceSettings from "#lib/settings/AppearanceSettings.svelte";
+  import DownloadsSettings from "#lib/settings/DownloadsSettings.svelte";
   import { restoreDefaults } from "#lib/settings/app-settings.svelte.ts";
   import GeneralSettings from "#lib/settings/GeneralSettings.svelte";
   import {
@@ -47,6 +48,7 @@
     server: ServerSettings,
     sync: SyncSettings,
     library: LibrarySector,
+    downloads: DownloadsSettings,
     about: AboutSettings,
   };
 

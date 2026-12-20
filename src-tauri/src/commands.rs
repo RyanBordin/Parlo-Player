@@ -26,7 +26,7 @@ use crate::db::songs::{self, SongSort};
 use crate::db::settings::LibrarySettings;
 use crate::db::history;
 use crate::db::downloads::{self as db_downloads, DownloadItem, DownloadKind, DownloadTotals};
-use crate::offline::OfflineDownloads;
+use crate::offline::{DownloadStatus, OfflineDownloads};
 use crate::downloads::{self, SaveItem, Saves, naming};
 use crate::navidrome;
 use crate::db::items::{AlbumInfo, ArtistInfo, SongInfo};
@@ -1422,6 +1422,91 @@ pub async fn get_downloaded_song_ids(state: State<'_, Arc<AppState>>) -> Result<
     run_blocking(move || db_downloads::all_downloaded_song_ids(&db::open(&active.db_path)?)).await
 }
 
+/// Why the downloads wait, the free space and the folder (spec 6.8, 6.10).
+#[tauri::command]
+pub fn get_download_status(offline: State<'_, Arc<OfflineDownloads>>) -> DownloadStatus {
+    offline.status()
+}
+
+/// "Pause" / "Resume" of the Downloads page.
+#[tauri::command]
+pub fn set_downloads_paused(offline: State<'_, Arc<OfflineDownloads>>, paused: bool) {
+    offline.set_paused(paused);
+}
+
+/// The interface tells whether the phone is on mobile data, for "Wi-Fi
+/// only" (spec 6.10).
+#[tauri::command]
+pub fn set_network_metered(offline: State<'_, Arc<OfflineDownloads>>, metered: bool) {
+    offline.set_metered(metered);
+}
+
+/// "Remove all downloads" (spec 6.10), after the UI asked.
+#[tauri::command]
+pub async fn remove_all_downloads(
+    state: State<'_, Arc<AppState>>,
+    offline: State<'_, Arc<OfflineDownloads>>,
+) -> Result<(), CommandError> {
+    let active = state.active().ok_or(CommandError::NotLoggedIn)?;
+    run_blocking(move || db_downloads::remove_all_items(&db::open(&active.db_path)?)).await?;
+    offline.reconcile();
+    Ok(())
+}
+
+/// Settings → Downloads → folder (desktop, spec 6.10): asks for a folder,
+/// moves the downloads of every account there and keeps it. `reset` goes
+/// back to the default folder without asking. Returns the new status, or
+/// `None` if the dialog was closed.
+#[tauri::command]
+pub async fn choose_downloads_folder(
+    app: AppHandle,
+    state: State<'_, Arc<AppState>>,
+    offline: State<'_, Arc<OfflineDownloads>>,
+    reset: bool,
+) -> Result<Option<DownloadStatus>, CommandError> {
+    let active = state.active().ok_or(CommandError::NotLoggedIn)?;
+    let current = state.settings();
+    let default_base = active.default_downloads_base();
+    let from = current.downloads_folder.as_ref().map(PathBuf::from).unwrap_or_else(|| default_base.clone());
+    let to = if reset {
+        default_base.clone()
+    } else {
+        let dialog_app = app.clone();
+        let start = from.clone();
+        let picked = tauri::async_runtime::spawn_blocking(move || {
+            #[allow(unused_mut)]
+            let mut dialog = dialog_app.dialog().file().set_directory(start);
+            #[cfg(desktop)]
+            if let Some(window) = dialog_app.get_webview_window("main") {
+                dialog = dialog.set_parent(&window);
+            }
+            #[cfg(desktop)]
+            let picked = dialog.blocking_pick_folder();
+            // Android has no folder picker: the downloads stay in the app's storage.
+            #[cfg(mobile)]
+            let picked: Option<tauri_plugin_dialog::FilePath> = { drop(dialog); None };
+            picked.and_then(|path| path.into_path().ok())
+        })
+        .await
+        .map_err(|e| CommandError::Storage { detail: e.to_string() })?;
+        let Some(picked) = picked else { return Ok(None) };
+        // A folder of its own inside the one chosen, so nothing else there is touched.
+        picked.join("Parlo Player")
+    };
+
+    offline
+        .move_base(from, to.clone())
+        .await
+        .map_err(|e| CommandError::Storage { detail: e.to_string() })?;
+    let settings = AppSettings { downloads_folder: (to != default_base).then(|| to.to_string_lossy().into_owned()), ..current };
+    let dir = config_dir(&app)?;
+    let saved = settings.clone();
+    run_blocking(move || settings::save(&dir, &saved)).await?;
+    state.set_settings(settings);
+    offline.reconcile();
+    Ok(Some(offline.status()))
+}
+
 /// Songs and bytes downloaded, and songs still waiting (spec 6.8).
 #[tauri::command]
 pub async fn get_download_totals(state: State<'_, Arc<AppState>>) -> Result<DownloadTotals, CommandError> {
@@ -1722,12 +1807,17 @@ pub async fn save_app_settings(
     covers: State<'_, Arc<Covers>>,
     settings: AppSettings,
 ) -> Result<AppSettings, CommandError> {
-    let settings = settings.normalized();
+    let mut settings = settings.normalized();
+    // The downloads folder changes only by moving the files (spec 10.3).
+    settings.downloads_folder = state.settings().downloads_folder;
     let dir = config_dir(&app)?;
     let saved = settings.clone();
     run_blocking(move || settings::save(&dir, &saved)).await?;
 
     let old = state.set_settings(settings.clone());
+    if old.download_wifi_only != settings.download_wifi_only {
+        app.state::<Arc<OfflineDownloads>>().reconcile();
+    }
     if old.scale != settings.scale
         && let Err(error) = settings::apply_scale(&window, settings.scale)
     {
