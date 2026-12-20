@@ -493,7 +493,14 @@ impl Playback {
         ids.extend(server.iter().flat_map(|s| s.ids.iter().cloned()));
         let found = library::song_summaries(&conn, &ids)?;
         let gains = library::replay_gains(&conn, &ids)?;
-        let exists = |id: &str| found.contains_key(id);
+        // Offline mode (spec 10.4): songs not downloaded cannot play, so
+        // they are skipped as if they no longer existed.
+        let downloaded = if self.app.state::<Arc<AppState>>().is_offline() {
+            Some(db::downloads::downloaded_song_ids(&conn, &ids)?)
+        } else {
+            None
+        };
+        let exists = |id: &str| found.contains_key(id) && downloaded.as_ref().is_none_or(|saved| saved.contains(id));
 
         let restored = match resume::choose(local.as_ref(), server.as_ref()) {
             Source::Local => local.and_then(|saved| resume::from_local(saved, exists)),

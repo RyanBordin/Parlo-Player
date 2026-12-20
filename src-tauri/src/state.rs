@@ -42,6 +42,9 @@ pub struct AppState {
     syncing: AtomicBool,
     /// The app preferences as saved (read at startup, replaced on each save).
     settings: Mutex<AppSettings>,
+    /// The server could not be reached the last time it was asked: offline
+    /// mode (spec 10.4).
+    offline: AtomicBool,
 }
 
 impl AppState {
@@ -61,6 +64,16 @@ impl AppState {
 
     pub fn set_active(&self, library: Option<ActiveLibrary>) {
         *self.lock() = library;
+    }
+
+    pub fn is_offline(&self) -> bool {
+        self.offline.load(Ordering::SeqCst)
+    }
+
+    /// Records whether the server answered. Returns `true` if offline mode
+    /// changed, for the caller to tell the interface.
+    pub fn set_offline(&self, offline: bool) -> bool {
+        self.offline.swap(offline, Ordering::SeqCst) != offline
     }
 
     pub fn is_syncing(&self) -> bool {
@@ -92,6 +105,17 @@ impl Drop for SyncGuard {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn offline_mode_reports_only_changes() {
+        let state = AppState::default();
+        assert!(!state.is_offline());
+        assert!(state.set_offline(true));
+        assert!(!state.set_offline(true));
+        assert!(state.is_offline());
+        assert!(state.set_offline(false));
+        assert!(!state.is_offline());
+    }
 
     #[test]
     fn downloads_sit_beside_the_libraries_one_folder_per_database() {

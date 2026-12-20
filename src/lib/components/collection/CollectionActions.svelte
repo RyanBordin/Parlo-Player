@@ -9,6 +9,7 @@
   import MixIcon from "#lib/components/icons/MixIcon.svelte";
   import DownloadButton from "#lib/components/collection/DownloadButton.svelte";
   import type { DownloadKind } from "#lib/api.ts";
+  import { connection } from "#lib/connection.svelte.ts";
   import { m } from "#lib/paraglide/messages.js";
 
   let {
@@ -52,7 +53,7 @@
   {#if download}
     <DownloadButton kind={download.kind} id={download.id} {disabled} />
   {/if}
-  {#if starred !== null}
+  {#if starred !== null && !connection.offline}
     <button
       type="button"
       class="icon"

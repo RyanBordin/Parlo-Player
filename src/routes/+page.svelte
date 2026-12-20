@@ -10,6 +10,8 @@
   import PlayAllButton from "#lib/components/cards/PlayAllButton.svelte";
   import TrackCard from "#lib/components/cards/TrackCard.svelte";
   import TrackShelf from "#lib/components/cards/TrackShelf.svelte";
+  import WifiOff from "@lucide/svelte/icons/wifi-off";
+  import { connection } from "#lib/connection.svelte.ts";
   import { describeError } from "#lib/errors.ts";
   import PullToRefresh from "#lib/components/PullToRefresh.svelte";
   import { home, homeLayout, refreshHome, type HomeRowId } from "#lib/home.svelte.ts";
@@ -65,18 +67,25 @@
 
 <div class="page">
   <h1 class="page-title">{m.nav_home()}</h1>
-  {#if home.activity?.offline}
-    <p class="page-subtitle">{m.home_offline()}</p>
-  {/if}
-  {#if home.error}
-    <p class="error">{home.error.message}</p>
-  {/if}
+  {#if connection.offline}
+    <!-- Spec 10.4: the Home depends on the server; offline, the downloads instead. -->
+    <section class="offline">
+      <WifiOff size={32} />
+      <h2>{m.home_offline_title()}</h2>
+      <p>{m.home_offline_text()}</p>
+      <a class="button button-primary" href="/downloads">{m.offline_go_to_downloads()}</a>
+    </section>
+  {:else}
+    {#if home.error}
+      <p class="error">{home.error.message}</p>
+    {/if}
 
-  <div class="rows">
-    {#each rows as row (row.id)}
-      {@render ROWS[row.id]()}
-    {/each}
-  </div>
+    <div class="rows">
+      {#each rows as row (row.id)}
+        {@render ROWS[row.id]()}
+      {/each}
+    </div>
+  {/if}
 </div>
 
 {#snippet listenAgain()}
@@ -164,6 +173,38 @@
 {/snippet}
 
 <style>
+  .offline {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: var(--space-3);
+    max-width: 420px;
+    margin: 48px auto 0;
+    padding: var(--space-6) var(--space-5);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-lg);
+    background: var(--color-surface);
+    color: var(--color-text-muted);
+    text-align: center;
+  }
+
+  .offline h2 {
+    margin: 0;
+    color: var(--color-text);
+    font-size: var(--font-size-lg);
+  }
+
+  .offline p {
+    margin: 0;
+    font-size: 14px;
+  }
+
+  .offline .button {
+    margin-top: var(--space-2);
+    padding: var(--space-2) var(--space-5);
+    text-decoration: none;
+  }
+
   .rows {
     display: flex;
     flex-direction: column;

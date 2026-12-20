@@ -781,5 +781,9 @@
   "downloads_resume": "Continuar",
   "downloads_paused": "Downloads pausados",
   "downloads_low_space": "Pouco espaço livre: os downloads esperam até sobrar mais de 1 GB",
-  "downloads_waiting_wifi": "Aguardando Wi-Fi para baixar"
+  "downloads_waiting_wifi": "Aguardando Wi-Fi para baixar",
+  "offline_banner": "Você está offline. Dá para ouvir o que foi baixado.",
+  "offline_go_to_downloads": "Ir para Baixados",
+  "home_offline_title": "Você está offline",
+  "home_offline_text": "Sem conexão com o servidor. As músicas baixadas continuam tocando normalmente."
 }

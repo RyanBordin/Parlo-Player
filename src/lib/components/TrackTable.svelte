@@ -17,6 +17,7 @@
   import Ellipsis from "@lucide/svelte/icons/ellipsis";
   import Heart from "@lucide/svelte/icons/heart";
   import ArrowDownToLine from "@lucide/svelte/icons/arrow-down-to-line";
+  import { connection } from "#lib/connection.svelte.ts";
   import { isSongDownloaded } from "#lib/downloads.svelte.ts";
   import Pause from "@lucide/svelte/icons/pause";
   import Play from "@lucide/svelte/icons/play";
@@ -388,16 +389,18 @@
   {:else if column === "favorite"}
     {@const starred = isStarred(song)}
     <div class="favorite" role="cell">
-      <button
-        type="button"
-        class:active={starred}
-        onclick={(event) => toggleStar(event, song)}
-        aria-label={starred ? m.player_unfavorite() : m.player_favorite()}
-        aria-pressed={starred}
-        title={starred ? m.player_unfavorite() : m.player_favorite()}
-      >
-        <Heart size={16} fill={starred ? "currentColor" : "none"} />
-      </button>
+      {#if !connection.offline}
+        <button
+          type="button"
+          class:active={starred}
+          onclick={(event) => toggleStar(event, song)}
+          aria-label={starred ? m.player_unfavorite() : m.player_favorite()}
+          aria-pressed={starred}
+          title={starred ? m.player_unfavorite() : m.player_favorite()}
+        >
+          <Heart size={16} fill={starred ? "currentColor" : "none"} />
+        </button>
+      {/if}
     </div>
   {/if}
 {/snippet}

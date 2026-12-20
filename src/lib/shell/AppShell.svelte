@@ -8,6 +8,7 @@
   import NowPlaying from "#lib/components/now-playing/NowPlaying.svelte";
   import PhoneNowPlaying from "#lib/components/now-playing/PhoneNowPlaying.svelte";
   import MiniPlayer from "#lib/components/MiniPlayer.svelte";
+  import OfflineBanner from "#lib/components/OfflineBanner.svelte";
   import PerfMeter from "#lib/components/PerfMeter.svelte";
   import PlayerBar from "#lib/components/PlayerBar.svelte";
   import SaveProgress from "#lib/components/SaveProgress.svelte";
@@ -15,10 +16,9 @@
   import Menu from "#lib/menu/Menu.svelte";
   import { closeMenu } from "#lib/menu/menu.svelte.ts";
   import MenuDialogs from "#lib/menu/MenuDialogs.svelte";
-  import { home } from "#lib/home.svelte.ts";
   import { closeNowPlaying, nowPlaying } from "#lib/now-playing.svelte.ts";
   import { listenToPlayer, queue } from "#lib/player.svelte.ts";
-  import { watchConnection } from "#lib/reconnect.svelte.ts";
+  import { connection, listenToConnection } from "#lib/connection.svelte.ts";
   import { listenToSaves } from "#lib/saves.svelte.ts";
   import { listenToDownloads } from "#lib/downloads.svelte.ts";
   import { checkServer } from "#lib/server-info.svelte.ts";
@@ -81,12 +81,6 @@
     }
   });
 
-  // While the server is out of reach, it is asked again until it answers.
-  let offline = $derived(home.activity?.offline ?? false);
-  $effect(() => {
-    if (offline) return watchConnection();
-  });
-
   // Android Back asks the page instead of the WebView: the WebView skips
   // entries added without a tap (redirects, a restored session), so it could
   // think there is nowhere to go and close the app. history.back() does not.
@@ -121,9 +115,10 @@
     checkServer();
   });
 
-  // Listen first, so the resumed queue (spec 5.6) reaches the player bar.
+  // Listen first, so the resumed queue (spec 5.6) reaches the player bar;
+  // the connection first too, so offline the songs not downloaded are skipped (spec 10.4).
   $effect(() => {
-    listenToPlayer()
+    Promise.all([listenToPlayer(), listenToConnection()])
       .then(restoreQueue)
       .catch(() => {
         // Player unavailable: the player bar reports it when used.
@@ -153,6 +148,9 @@
       <Topbar {session} />
     {/if}
     <!-- Now Playing rises over the main viewport; the Topbar stays (spec 4, 4.4). -->
+    {#if connection.offline}
+      <OfflineBanner />
+    {/if}
     <div class="viewport">
       <main class="content" bind:this={content}>
         {@render children()}

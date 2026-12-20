@@ -16,6 +16,7 @@
   import Cover from "#lib/components/Cover.svelte";
   import SavePlaylistDialog from "#lib/components/now-playing/SavePlaylistDialog.svelte";
   import VirtualList from "#lib/components/VirtualList.svelte";
+  import { connection } from "#lib/connection.svelte.ts";
   import { describeError, type ErrorMessage } from "#lib/errors.ts";
   import { formatDuration } from "#lib/format.ts";
   import { openSongsMenu } from "#lib/menu/menus.ts";
@@ -214,10 +215,12 @@
   {:else}
     <header>
       <p class="origin" title={origin}>{origin}</p>
-      <button type="button" class="save" onclick={() => (saving = true)}>
-        <ListPlus size={16} />
-        {m.up_next_save()}
-      </button>
+      {#if !connection.offline}
+        <button type="button" class="save" onclick={() => (saving = true)}>
+          <ListPlus size={16} />
+          {m.up_next_save()}
+        </button>
+      {/if}
     </header>
     {#if error}
       <p class="error">{error.message}</p>

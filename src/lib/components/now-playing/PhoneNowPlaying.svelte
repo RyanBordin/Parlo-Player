@@ -25,6 +25,7 @@
   import { cycleRepeat, next, previous, seek, setShuffle, setSongStarred, togglePause } from "#lib/api.ts";
   import Cover from "#lib/components/Cover.svelte";
   import CoverTint from "#lib/components/CoverTint.svelte";
+  import { connection } from "#lib/connection.svelte.ts";
   import PhoneBrand from "#lib/shell/PhoneBrand.svelte";
   import Lyrics from "#lib/components/now-playing/Lyrics.svelte";
   import Related from "#lib/components/now-playing/Related.svelte";
@@ -509,17 +510,19 @@
         <p class="artist">{m.player_nothing_playing()}</p>
       {/if}
     </div>
-    <button
-      class="icon favorite"
-      class:active={track?.starred}
-      type="button"
-      onclick={toggleStar}
-      disabled={!track || starring}
-      aria-label={track?.starred ? m.player_unfavorite() : m.player_favorite()}
-      aria-pressed={track?.starred ?? false}
-    >
-      <Heart fill={track?.starred ? "currentColor" : "none"} />
-    </button>
+    {#if !connection.offline}
+      <button
+        class="icon favorite"
+        class:active={track?.starred}
+        type="button"
+        onclick={toggleStar}
+        disabled={!track || starring}
+        aria-label={track?.starred ? m.player_unfavorite() : m.player_favorite()}
+        aria-pressed={track?.starred ?? false}
+      >
+        <Heart fill={track?.starred ? "currentColor" : "none"} />
+      </button>
+    {/if}
   </div>
 
   {#if error}
@@ -594,16 +597,18 @@
   </div>
 
   <div class="actions">
-    <button
-      class="icon"
-      type="button"
-      onclick={openAddToPlaylist}
-      disabled={!track}
-      aria-label={m.player_add_to_playlist()}
-      aria-haspopup="menu"
-    >
-      <ListPlus />
-    </button>
+    {#if !connection.offline}
+      <button
+        class="icon"
+        type="button"
+        onclick={openAddToPlaylist}
+        disabled={!track}
+        aria-label={m.player_add_to_playlist()}
+        aria-haspopup="menu"
+      >
+        <ListPlus />
+      </button>
+    {/if}
     <!-- Spec 12.8: only when a computer with the same account is on the network. -->
     {#if remote.devices.length > 0}
       {#if remoteName}
