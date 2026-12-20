@@ -55,6 +55,12 @@ pub struct DownloadItem {
     pub kind: DownloadKind,
     pub item_id: String,
     pub added_at: i64,
+    /// The album's or playlist's name, the song's title (none for Favorites,
+    /// or when the library no longer has it).
+    pub name: Option<String>,
+    /// The album's artist, the playlist's owner, the song's artist.
+    pub subtitle: Option<String>,
+    pub cover_art: Option<String>,
     /// Songs the item holds.
     pub song_count: i64,
     /// Of those, the ones already saved.
@@ -300,24 +306,41 @@ fn replace_songs(conn: &Connection, kind: DownloadKind, item_id: &str, songs: &[
 fn query_items(conn: &Connection, filter: &str, params: impl rusqlite::Params) -> DbResult<Vec<DownloadItem>> {
     let mut stmt = conn.prepare(&format!(
         "SELECT i.kind, i.item_id, i.added_at,
-                COUNT(s.song_id), COUNT(d.song_id), COALESCE(SUM(d.size), 0)
+                COUNT(s.song_id), COUNT(d.song_id), COALESCE(SUM(d.size), 0),
+                COALESCE(al.name, pl.name, so.title),
+                COALESCE(al.artist, pl.owner, so.artist),
+                COALESCE(al.cover_art, pl.cover_art, so.cover_art)
          FROM download_items i
          LEFT JOIN download_item_songs s ON s.kind = i.kind AND s.item_id = i.item_id
          LEFT JOIN downloads d ON d.song_id = s.song_id
+         LEFT JOIN albums al ON i.kind = 'album' AND al.id = i.item_id
+         LEFT JOIN playlists pl ON i.kind = 'playlist' AND pl.id = i.item_id
+         LEFT JOIN songs so ON i.kind = 'song' AND so.id = i.item_id
          {filter}
          GROUP BY i.kind, i.item_id
          ORDER BY i.added_at DESC, i.kind, i.item_id"
     ))?;
     let rows = stmt.query_map(params, |row| {
         let kind: String = row.get(0)?;
-        Ok((kind, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?))
+        let item = DownloadItem {
+            kind: DownloadKind::Song,
+            item_id: row.get(1)?,
+            added_at: row.get(2)?,
+            name: row.get(6)?,
+            subtitle: row.get(7)?,
+            cover_art: row.get(8)?,
+            song_count: row.get(3)?,
+            downloaded_count: row.get(4)?,
+            size: row.get(5)?,
+        };
+        Ok((kind, item))
     })?;
     let mut items = Vec::new();
     for row in rows {
-        let (kind, item_id, added_at, song_count, downloaded_count, size) = row?;
+        let (kind, item) = row?;
         // A kind written by a newer version of the app is skipped.
         let Some(kind) = DownloadKind::from_name(&kind) else { continue };
-        items.push(DownloadItem { kind, item_id, added_at, song_count, downloaded_count, size });
+        items.push(DownloadItem { kind, ..item });
     }
     Ok(items)
 }
@@ -454,6 +477,24 @@ mod tests {
         assert_eq!(listed.iter().map(|i| i.item_id.as_str()).collect::<Vec<_>>(), ["p1", "al1"]);
         assert_eq!((listed[0].song_count, listed[0].downloaded_count, listed[0].size), (2, 1, 50));
         assert_eq!(listed[0].kind, DownloadKind::Playlist);
+    }
+
+    #[test]
+    fn items_carry_the_name_and_cover_of_the_library() {
+        let mut conn = open_in_memory().unwrap();
+        conn.execute(
+            "INSERT INTO albums (id, name, artist, cover_art, raw_json) VALUES ('al1', 'Live', 'Band', 'c1', '{}')",
+            [],
+        )
+        .unwrap();
+        add_item(&mut conn, DownloadKind::Album, "al1", &ids(&["s1"]), 1).unwrap();
+        add_item(&mut conn, DownloadKind::Favorites, "", &[], 2).unwrap();
+        let album = item(&conn, DownloadKind::Album, "al1").unwrap().unwrap();
+        assert_eq!(
+            (album.name.as_deref(), album.subtitle.as_deref(), album.cover_art.as_deref()),
+            (Some("Live"), Some("Band"), Some("c1"))
+        );
+        assert_eq!(item(&conn, DownloadKind::Favorites, "").unwrap().unwrap().name, None);
     }
 
     #[test]

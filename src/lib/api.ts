@@ -947,6 +947,11 @@ export type DownloadItem = {
   /** Empty for Favorites. */
   itemId: string;
   addedAt: number;
+  /** Album or playlist name, song title; `null` for Favorites. */
+  name: string | null;
+  /** Album artist, playlist owner, song artist. */
+  subtitle: string | null;
+  coverArt: string | null;
   songCount: number;
   downloadedCount: number;
   /** Bytes already saved. */

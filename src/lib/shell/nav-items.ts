@@ -28,8 +28,8 @@ export const NAV_ITEMS: NavItem[] = [
   { id: "songs", href: "/songs", label: m.nav_songs, icon: Music },
   { id: "albums", href: "/albums", label: m.nav_albums, icon: Disc3 },
   { id: "artists", href: "/artists", label: m.nav_artists, icon: MicVocal },
-  // Downloads come in v0.2 (spec 6.8, 10).
-  { id: "downloads", href: "/downloads", label: m.nav_downloads, icon: Download, hidden: true },
+  // The offline library (spec 6.8, 10).
+  { id: "downloads", href: "/downloads", label: m.nav_downloads, icon: Download },
 ];
 
 /** Always last and shown (spec 6.10). */
