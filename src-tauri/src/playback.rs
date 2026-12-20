@@ -36,7 +36,8 @@ use crate::player::{AudioEngine, EngineError, Media, PlaybackStatus, PlayerEvent
 use crate::remote::{self, RemoteQueue};
 use crate::settings::AppSettings;
 use crate::state::{ActiveLibrary, AppState};
-use crate::subsonic::{SubsonicClient, SubsonicError};
+use crate::offline;
+use crate::subsonic::{SecretUrl, SubsonicClient, SubsonicError};
 
 pub const QUEUE_CHANGED_EVENT: &str = "queue-changed";
 /// Sent instead of `queue-changed` when the songs are the same and only the
@@ -605,12 +606,18 @@ impl Playback {
         Ok(Some((inner.tracks[id].clone(), media)))
     }
 
-    /// A song's stream, in the quality chosen, and its ReplayGain.
+    /// A song's downloaded file (spec 10.4), else its stream in the quality
+    /// chosen; and its ReplayGain.
     fn media_for(&self, inner: &Inner, library: &ActiveLibrary, id: &str, settings: &AppSettings) -> Result<Media, PlaybackError> {
-        Ok(Media {
-            url: library.client.stream_url(id, &settings.stream)?,
-            gain: gain_of(inner, id, settings),
-        })
+        let local = db::open(&library.db_path)
+            .ok()
+            .and_then(|conn| offline::local_file(library, &conn, id))
+            .and_then(|path| SecretUrl::local_file(&path));
+        let url = match local {
+            Some(url) => url,
+            None => library.client.stream_url(id, &settings.stream)?,
+        };
+        Ok(Media { url, gain: gain_of(inner, id, settings) })
     }
 
     /// The preferences changed (spec 6.10): the song playing takes the new

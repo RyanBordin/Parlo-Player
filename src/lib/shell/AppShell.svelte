@@ -20,6 +20,7 @@
   import { listenToPlayer, queue } from "#lib/player.svelte.ts";
   import { watchConnection } from "#lib/reconnect.svelte.ts";
   import { listenToSaves } from "#lib/saves.svelte.ts";
+  import { listenToDownloads } from "#lib/downloads.svelte.ts";
   import { checkServer } from "#lib/server-info.svelte.ts";
   import { handleShortcut } from "#lib/shortcuts.ts";
   import { page } from "$app/state";
@@ -112,6 +113,7 @@
 
   checkTestLibrary();
   listenToSaves();
+  listenToDownloads();
 
   // "Open in Navidrome" (spec 8.2): asked again after a sync if the server was unreachable.
   $effect(() => {

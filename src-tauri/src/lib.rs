@@ -5,6 +5,7 @@ use tauri_plugin_log::{RotationStrategy, Target, TargetKind};
 
 use covers::{CoverCache, Covers};
 use downloads::Saves;
+use offline::OfflineDownloads;
 use playback::Playback;
 use state::{AppState, PlaybackSlot};
 
@@ -17,6 +18,7 @@ mod home;
 mod locale;
 mod navidrome;
 mod now_playing;
+mod offline;
 mod playback;
 mod player;
 mod playlists;
@@ -91,6 +93,7 @@ pub fn run() {
             }
 
             app.manage(Saves::new(app.handle().clone()));
+            app.manage(OfflineDownloads::new(app.handle().clone()));
             let playback = Playback::start(app.handle().clone()).map_err(|e| e.to_string());
             app.manage(PlaybackSlot(playback));
             auto_sync::start(app.handle().clone());
@@ -159,6 +162,10 @@ pub fn run() {
             commands::save_to_computer,
             commands::cancel_saves,
             commands::open_save_folder,
+            commands::download_item,
+            commands::remove_download,
+            commands::get_download_items,
+            commands::get_download_totals,
             commands::is_navidrome,
             commands::open_in_navidrome,
             commands::get_lyrics,
