@@ -4,6 +4,7 @@
 pub mod albums;
 pub mod artist_page;
 pub mod artists;
+pub mod downloads;
 pub mod favorites;
 pub mod history;
 pub mod home;
