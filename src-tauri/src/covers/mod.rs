@@ -137,7 +137,7 @@ fn cache_key(library: &Path, request: &CoverRequest) -> String {
 }
 
 /// Image type from its first bytes; `None` if it is not an image.
-fn image_type(bytes: &[u8]) -> Option<&'static str> {
+pub(crate) fn image_type(bytes: &[u8]) -> Option<&'static str> {
     match bytes {
         [0xFF, 0xD8, 0xFF, ..] => Some("image/jpeg"),
         [0x89, b'P', b'N', b'G', ..] => Some("image/png"),
@@ -173,6 +173,19 @@ async fn serve<R: Runtime>(app: &AppHandle<R>, uri: &Uri) -> Response<Vec<u8>> {
         tauri::async_runtime::spawn_blocking(move || covers.cache.get(&key)).await.ok().flatten()
     };
     if let Some(bytes) = cached {
+        return image(bytes);
+    }
+
+    // Covers of downloaded items are kept apart, outside the cache's limit,
+    // so they show offline (spec 10.3).
+    let kept = {
+        let (library, settings, id) = (library.clone(), app.state::<Arc<AppState>>().settings(), request.id.clone());
+        tauri::async_runtime::spawn_blocking(move || crate::offline::downloaded_cover(&library, &settings, &id))
+            .await
+            .ok()
+            .flatten()
+    };
+    if let Some(bytes) = kept.filter(|bytes| image_type(bytes).is_some()) {
         return image(bytes);
     }
 

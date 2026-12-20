@@ -399,6 +399,31 @@ fn downloaded_file_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<DownloadedFi
     Ok(DownloadedFile { song_id: row.get(0)?, file_name: row.get(1)?, size: row.get(2)? })
 }
 
+/// The covers kept with the downloads, outside the cover cache's limit, so
+/// they show offline (spec 10.3): of the songs saved, of their albums and of
+/// the playlists downloaded.
+pub fn wanted_cover_ids(conn: &Connection) -> DbResult<HashSet<String>> {
+    let mut stmt = conn.prepare(
+        "SELECT s.cover_art FROM songs s JOIN downloads d ON d.song_id = s.id WHERE s.cover_art IS NOT NULL
+         UNION
+         SELECT al.cover_art FROM albums al
+          WHERE al.cover_art IS NOT NULL
+            AND al.id IN (SELECT s.album_id FROM songs s JOIN downloads d ON d.song_id = s.id)
+         UNION
+         SELECT p.cover_art FROM playlists p JOIN download_items i ON i.kind = 'playlist' AND i.item_id = p.id
+          WHERE p.cover_art IS NOT NULL",
+    )?;
+    let ids = stmt.query_map([], |row| row.get(0))?.collect::<Result<_, _>>()?;
+    Ok(ids)
+}
+
+/// File name of a kept cover: a hash of its ID, never server text.
+pub fn cover_file_name(cover_id: &str) -> String {
+    let digest = Md5::digest(format!("cover\n{cover_id}").as_bytes());
+    let hex: String = digest.iter().map(|b| format!("{b:02x}")).collect();
+    format!("{hex}.img")
+}
+
 /// What offline mode shows (spec 10.4): the songs with a file saved, the
 /// albums with at least one of them, their artists (album artists and
 /// featured ones) and the playlists the user downloaded.
@@ -557,6 +582,24 @@ mod tests {
         OfflineScope::default().keep_search(&mut results);
         assert!(results.song_ids.is_empty());
         assert_eq!(results.best, None);
+    }
+
+    #[test]
+    fn covers_of_songs_albums_and_playlists_downloaded_are_kept() {
+        let mut conn = open_in_memory().unwrap();
+        conn.execute_batch(
+            "INSERT INTO albums (id, name, cover_art, raw_json) VALUES ('al1', 'A', 'c-al1', '{}'), ('al2', 'B', 'c-al2', '{}');
+             INSERT INTO songs (id, title, album_id, cover_art, raw_json) VALUES ('s1', 'One', 'al1', 'c-s1', '{}'), ('s2', 'Two', 'al2', 'c-s2', '{}');
+             INSERT INTO playlists (id, name, cover_art, raw_json) VALUES ('p1', 'Mix', 'c-p1', '{}');",
+        )
+        .unwrap();
+        add_item(&mut conn, DownloadKind::Playlist, "p1", &ids(&["s1", "s2"]), 1).unwrap();
+        record_download(&conn, "s1", "x.flac", 100, Some("flac"), 2).unwrap();
+
+        let wanted = sorted(wanted_cover_ids(&conn).unwrap().into_iter().collect());
+        assert_eq!(wanted, ids(&["c-al1", "c-p1", "c-s1"]));
+        assert_ne!(cover_file_name("a"), cover_file_name("b"));
+        assert!(cover_file_name("../x").ends_with(".img") && !cover_file_name("../x").contains('/'));
     }
 
     #[test]
