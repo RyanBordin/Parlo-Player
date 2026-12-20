@@ -40,6 +40,8 @@ mdns-sd = "0.22.0"
 tokio-tungstenite = "0.30.0"
 futures-util = { version = "0.3.34", default-features = false, features = ["std", "sink"] }
 tokio = { version = "1.53.3", features = ["net", "sync", "time", "macros"] }
+# Offline downloads (spec 10.3): free space on the disk, to pause before it fills.
+fs4 = "1.1.1"
 
 # Desktop only: Android plays through Media3 and saves the password with the
 # Android Keystore (the two plugins below).

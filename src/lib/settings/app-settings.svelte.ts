@@ -22,6 +22,9 @@ export const DEFAULT_SETTINGS: AppSettings = {
   stream: { mode: "original", format: "opus", maxBitRate: 192 },
   coverCacheMb: 500,
   nowPlayingBackdrop: true,
+  download: { mode: "original", format: "opus", maxBitRate: 192 },
+  downloadWifiOnly: true,
+  downloadsFolder: null,
 };
 
 export const appSettings = $state<AppSettings>(structuredClone(DEFAULT_SETTINGS));

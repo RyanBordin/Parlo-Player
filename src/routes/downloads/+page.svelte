@@ -8,12 +8,13 @@
   import Ellipsis from "@lucide/svelte/icons/ellipsis";
   import Heart from "@lucide/svelte/icons/heart";
   import Music from "@lucide/svelte/icons/music";
+import Pause from "@lucide/svelte/icons/pause";
   import Play from "@lucide/svelte/icons/play";
   import { getSongRows, playContext, playMix, type DownloadItem, type TrackListSong } from "#lib/api.ts";
   import Cover from "#lib/components/Cover.svelte";
   import MixIcon from "#lib/components/icons/MixIcon.svelte";
   import TrackList from "#lib/components/TrackList.svelte";
-  import { downloads, refreshDownloads, stopDownload } from "#lib/downloads.svelte.ts";
+  import { downloads, pauseDownloads, refreshDownloads, stopDownload } from "#lib/downloads.svelte.ts";
   import { describeError, type ErrorMessage } from "#lib/errors.ts";
   import { formatBytes, formatSongCount } from "#lib/format.ts";
   import { openMenu, type MenuSpec } from "#lib/menu/menu.svelte.ts";
@@ -46,6 +47,21 @@
     ),
   );
   let empty = $derived(downloads.items.length === 0);
+  let work = $derived(downloads.status);
+  /** Share of the disk the downloads take, of what they could take (used + free). */
+  let usedShare = $derived(
+    totals && work?.freeBytes != null && totals.size + work.freeBytes > 0
+      ? totals.size / (totals.size + work.freeBytes)
+      : null,
+  );
+  /** Why the songs still missing do not download now. */
+  let waitReason = $derived.by(() => {
+    if (!work || !totals || totals.pending === 0) return null;
+    if (work.paused) return m.downloads_paused();
+    if (work.lowSpace) return m.downloads_low_space();
+    if (work.waitingForWifi) return m.downloads_waiting_wifi();
+    return null;
+  });
 
   $effect(() => {
     refreshDownloads().catch(showError);
@@ -62,6 +78,11 @@
 
   function showError(e: unknown) {
     error = describeError(e);
+  }
+
+  function togglePause() {
+    error = null;
+    pauseDownloads(!work?.paused).catch(showError);
   }
 
   function playAll() {
@@ -152,7 +173,36 @@
         </p>
       {/if}
       {#if totals && totals.pending > 0}
-        <p class="progress">{m.downloads_pending({ count: totals.pending })}</p>
+        <p class="progress" class:waiting={waitReason}>
+          {waitReason ?? m.downloads_pending({ count: totals.pending })}
+          <button type="button" class="pause" onclick={togglePause}>
+            {#if work?.paused}
+              <ArrowDownToLine size={14} />
+              {m.downloads_resume()}
+            {:else}
+              <Pause size={14} />
+              {m.downloads_pause()}
+            {/if}
+          </button>
+        </p>
+      {/if}
+      {#if usedShare !== null && totals && work?.freeBytes != null && !empty}
+        <div class="storage">
+          <div
+            class="bar"
+            role="meter"
+            aria-label={m.settings_downloads_space()}
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={Math.round(usedShare * 100)}
+          >
+            <span class="used" style:width={`max(${usedShare * 100}%, 4px)`}></span>
+          </div>
+          <p class="legend">
+            <span><span class="dot"></span>{m.downloads_used({ size: formatBytes(totals.size) })}</span>
+            <span class:warning={work.lowSpace}>{m.downloads_free({ size: formatBytes(work.freeBytes) })}</span>
+          </p>
+        </div>
       {/if}
     </div>
     {#if songIds.length > 0}
@@ -235,9 +285,75 @@
   }
 
   .progress {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: var(--space-3);
     margin-top: var(--space-1);
     color: var(--color-accent-text);
     font-size: var(--font-size-sm);
+  }
+
+  .progress.waiting {
+    color: var(--color-text-muted);
+  }
+
+  .pause {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1);
+    padding: 2px var(--space-3);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-pill);
+    background: transparent;
+    color: var(--color-text);
+    font: inherit;
+    cursor: pointer;
+  }
+
+  .pause:hover {
+    background: var(--color-surface-hover);
+  }
+
+  .storage {
+    width: min(360px, 100%);
+    margin-top: var(--space-3);
+  }
+
+  .bar {
+    height: 6px;
+    overflow: hidden;
+    border-radius: var(--radius-pill);
+    background: var(--color-surface-active);
+  }
+
+  .used {
+    display: block;
+    height: 100%;
+    border-radius: var(--radius-pill);
+    background: var(--color-accent);
+  }
+
+  .legend {
+    display: flex;
+    justify-content: space-between;
+    gap: var(--space-3);
+    margin-top: var(--space-1);
+    color: var(--color-text-muted);
+    font-size: var(--font-size-sm);
+  }
+
+  .legend .dot {
+    display: inline-block;
+    width: 8px;
+    height: 8px;
+    margin-right: var(--space-1);
+    border-radius: var(--radius-pill);
+    background: var(--color-accent);
+  }
+
+  .legend .warning {
+    color: var(--color-error);
   }
 
   .buttons {

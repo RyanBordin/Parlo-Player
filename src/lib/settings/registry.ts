@@ -2,6 +2,7 @@
 // with its name and description (what the search looks at), and the
 // preferences each sector's "Restore defaults" puts back. Sectors of later
 // versions are not listed until they exist (no "Coming soon").
+import ArrowDownToLine from "@lucide/svelte/icons/arrow-down-to-line";
 import AudioLines from "@lucide/svelte/icons/audio-lines";
 import Info from "@lucide/svelte/icons/info";
 import LibraryBig from "@lucide/svelte/icons/library-big";
@@ -22,6 +23,7 @@ export type SectorId =
   | "server"
   | "sync"
   | "library"
+  | "downloads"
   | "about";
 
 export type Sector = {
@@ -66,11 +68,20 @@ export const SECTORS: Sector[] = [
     defaults: ["coverCacheMb"],
     libraryDefaults: ["hiddenFolders"],
   },
+  {
+    id: "downloads",
+    label: m.settings_sector_downloads,
+    icon: ArrowDownToLine,
+    defaults: ["download", "downloadWifiOnly"],
+  },
   { id: "about", label: m.settings_sector_about, icon: Info, defaults: [] },
 ];
 
 /** Exclusive mode exists only on Windows (spec 6.10). */
 export const IS_WINDOWS = typeof navigator !== "undefined" && navigator.userAgent.includes("Windows");
+
+/** "Wi-Fi only" exists only on Android; the downloads folder only on desktop (spec 6.10). */
+export const IS_ANDROID = typeof navigator !== "undefined" && navigator.userAgent.includes("Android");
 
 export function findSector(id: string | undefined): Sector | undefined {
   return SECTORS.find((sector) => sector.id === id);
@@ -162,6 +173,33 @@ export const OPTIONS: SettingOption[] = [
   { id: "music-folders", sector: "library", label: m.settings_music_folders, description: m.settings_music_folders_description },
   { id: "cover-cache-limit", sector: "library", label: m.settings_cover_cache_limit, description: m.settings_cover_cache_limit_description },
   { id: "cover-cache-clear", sector: "library", label: m.settings_cover_cache_clear, description: m.settings_cover_cache_clear_description },
+  { id: "download-quality", sector: "downloads", label: m.settings_download_quality, description: m.settings_download_quality_description },
+  { id: "download-format", sector: "downloads", label: m.settings_stream_format },
+  { id: "download-bit-rate", sector: "downloads", label: m.settings_stream_bit_rate },
+  ...(IS_ANDROID
+    ? [
+        {
+          id: "download-wifi-only",
+          sector: "downloads" as const,
+          label: m.settings_download_wifi_only,
+          description: m.settings_download_wifi_only_description,
+        },
+      ]
+    : [
+        {
+          id: "downloads-folder",
+          sector: "downloads" as const,
+          label: m.settings_downloads_folder,
+          description: m.settings_downloads_folder_description,
+        },
+      ]),
+  { id: "downloads-space", sector: "downloads", label: m.settings_downloads_space },
+  {
+    id: "downloads-remove-all",
+    sector: "downloads",
+    label: m.settings_downloads_remove_all,
+    description: m.settings_downloads_remove_all_description,
+  },
   { id: "version", sector: "about", label: m.settings_version },
   { id: "repository", sector: "about", label: m.settings_repository, description: m.settings_repository_description },
   { id: "contact", sector: "about", label: m.settings_contact },

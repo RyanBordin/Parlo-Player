@@ -611,7 +611,7 @@ impl Playback {
     fn media_for(&self, inner: &Inner, library: &ActiveLibrary, id: &str, settings: &AppSettings) -> Result<Media, PlaybackError> {
         let local = db::open(&library.db_path)
             .ok()
-            .and_then(|conn| offline::local_file(library, &conn, id))
+            .and_then(|conn| offline::local_file(&offline::folder(library, settings), &conn, id))
             .and_then(|path| SecretUrl::local_file(&path));
         let url = match local {
             Some(url) => url,

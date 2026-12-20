@@ -373,6 +373,14 @@ impl SubsonicClient {
         self.binary("download", &[("id", song_id.to_string())], DOWNLOAD_TIMEOUT).await
     }
 
+    /// A song converted by the server (`stream` with `format` and
+    /// `maxBitRate`), for an offline download in a lower quality (spec 6.10).
+    pub async fn download_converted(&self, song_id: &str, quality: &StreamQuality) -> Result<reqwest::Response, SubsonicError> {
+        let mut params = vec![("id", song_id.to_string())];
+        params.extend(stream_params(quality));
+        self.binary("stream", &params, DOWNLOAD_TIMEOUT).await
+    }
+
     /// An endpoint that answers a file. On failure the server answers JSON
     /// (or XML) instead: that becomes the error.
     async fn binary(
