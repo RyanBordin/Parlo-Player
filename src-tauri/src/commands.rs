@@ -25,7 +25,7 @@ use crate::db::search::{self, SearchResults};
 use crate::db::songs::{self, SongSort};
 use crate::db::settings::LibrarySettings;
 use crate::db::history;
-use crate::db::downloads::{self as db_downloads, DownloadItem, DownloadKind, DownloadTotals};
+use crate::db::downloads::{self as db_downloads, DownloadItem, DownloadKind, DownloadTotals, OfflineScope};
 use crate::offline::{DownloadStatus, OfflineDownloads};
 use crate::downloads::{self, SaveItem, Saves, naming};
 use crate::navidrome;
@@ -392,7 +392,16 @@ pub async fn get_home_activity(app: AppHandle, state: State<'_, Arc<AppState>>) 
 #[tauri::command]
 pub async fn get_favorites(state: State<'_, Arc<AppState>>) -> Result<Favorites, CommandError> {
     let active = state.active().ok_or(CommandError::NotLoggedIn)?;
-    run_blocking(move || favorites::favorites(&db::open(&active.db_path)?)).await
+    let offline = state.is_offline();
+    run_blocking(move || {
+        let conn = db::open(&active.db_path)?;
+        let mut all = favorites::favorites(&conn)?;
+        if let Some(scope) = offline_scope(offline, &conn)? {
+            scope.keep_favorites(&mut all);
+        }
+        Ok::<_, DbError>(all)
+    })
+    .await
 }
 
 /// Every item of a Home section, for its "See more" grid (spec 6.1).
@@ -414,6 +423,12 @@ pub async fn get_home_section(
     .await
 }
 
+/// Offline mode (spec 10.4): what the lists may show, `None` while the
+/// server answers (nothing is left out then).
+fn offline_scope(offline: bool, conn: &rusqlite::Connection) -> Result<Option<OfflineScope>, DbError> {
+    if offline { db_downloads::offline_scope(conn).map(Some) } else { Ok(None) }
+}
+
 /// With music folders hidden (spec 6.10), only the albums the library has:
 /// the others are in a hidden folder.
 fn without_hidden_albums(conn: &rusqlite::Connection, albums: Option<Vec<Album>>) -> Result<Option<Vec<Album>>, DbError> {
@@ -431,9 +446,14 @@ fn without_hidden_albums(conn: &rusqlite::Connection, albums: Option<Vec<Album>>
 #[tauri::command]
 pub async fn list_playlists(state: State<'_, Arc<AppState>>) -> Result<Vec<PlaylistSummary>, CommandError> {
     let active = state.active().ok_or(CommandError::NotLoggedIn)?;
+    let offline = state.is_offline();
     run_blocking(move || {
         let conn = db::open(&active.db_path)?;
-        library::playlists(&conn)
+        let mut list = library::playlists(&conn)?;
+        if let Some(scope) = offline_scope(offline, &conn)? {
+            scope.keep_playlists(&mut list);
+        }
+        Ok::<_, DbError>(list)
     })
     .await
 }
@@ -605,7 +625,16 @@ pub async fn get_album_page(
     album_id: String,
 ) -> Result<Option<AlbumPage>, CommandError> {
     let active = state.active().ok_or(CommandError::NotLoggedIn)?;
-    run_blocking(move || tracks::album_page(&db::open(&active.db_path)?, &album_id)).await
+    let offline = state.is_offline();
+    run_blocking(move || {
+        let conn = db::open(&active.db_path)?;
+        let mut page = tracks::album_page(&conn, &album_id)?;
+        if let (Some(page), Some(scope)) = (page.as_mut(), offline_scope(offline, &conn)?) {
+            scope.keep_songs(&mut page.songs);
+        }
+        Ok::<_, DbError>(page)
+    })
+    .await
 }
 
 /// A playlist in its saved order, asked from the server (and kept for
@@ -656,7 +685,18 @@ pub async fn get_playlist_page(
         }
         // Not found on the server: it was deleted.
         Err(SubsonicError::Api { code: 70, .. }) => Ok(None),
-        Err(_) => run_blocking(move || tracks::cached_playlist_page(&db::open(&active.db_path)?, &playlist_id)).await,
+        // Without connection: the saved order, only the songs downloaded (spec 10.4).
+        Err(_) => {
+            run_blocking(move || {
+                let conn = db::open(&active.db_path)?;
+                let mut page = tracks::cached_playlist_page(&conn, &playlist_id)?;
+                if let Some(page) = page.as_mut() {
+                    db_downloads::offline_scope(&conn)?.keep_songs(&mut page.songs);
+                }
+                Ok::<_, DbError>(page)
+            })
+            .await
+        }
     }
 }
 
@@ -664,7 +704,16 @@ pub async fn get_playlist_page(
 #[tauri::command]
 pub async fn list_albums(state: State<'_, Arc<AppState>>) -> Result<Vec<AlbumListItem>, CommandError> {
     let active = state.active().ok_or(CommandError::NotLoggedIn)?;
-    run_blocking(move || albums::album_list(&db::open(&active.db_path)?)).await
+    let offline = state.is_offline();
+    run_blocking(move || {
+        let conn = db::open(&active.db_path)?;
+        let mut list = albums::album_list(&conn)?;
+        if let Some(scope) = offline_scope(offline, &conn)? {
+            scope.keep_albums(&mut list);
+        }
+        Ok::<_, DbError>(list)
+    })
+    .await
 }
 
 /// The Songs page (spec 6.3): the songs that match `query`, in `sort`
@@ -684,10 +733,19 @@ pub async fn list_song_ids(
     sort: Option<SongSort>,
 ) -> Result<SongList, CommandError> {
     let active = state.active().ok_or(CommandError::NotLoggedIn)?;
+    let offline = state.is_offline();
     run_blocking(move || {
         let conn = db::open(&active.db_path)?;
-        let ids = songs::song_ids(&conn, &query, sort.unwrap_or(SongSort::DEFAULT))?;
-        Ok::<_, DbError>(SongList { ids, total: songs::song_count(&conn)? })
+        let mut ids = songs::song_ids(&conn, &query, sort.unwrap_or(SongSort::DEFAULT))?;
+        // Offline, the total is the songs downloaded.
+        let total = match offline_scope(offline, &conn)? {
+            Some(scope) => {
+                scope.keep_song_ids(&mut ids);
+                scope.songs.len() as i64
+            }
+            None => songs::song_count(&conn)?,
+        };
+        Ok::<_, DbError>(SongList { ids, total })
     })
     .await
 }
@@ -704,7 +762,16 @@ pub async fn get_song_rows(state: State<'_, Arc<AppState>>, ids: Vec<String>) ->
 #[tauri::command]
 pub async fn search(state: State<'_, Arc<AppState>>, query: String) -> Result<SearchResults, CommandError> {
     let active = state.active().ok_or(CommandError::NotLoggedIn)?;
-    run_blocking(move || search::search(&db::open(&active.db_path)?, &query)).await
+    let offline = state.is_offline();
+    run_blocking(move || {
+        let conn = db::open(&active.db_path)?;
+        let mut results = search::search(&conn, &query)?;
+        if let Some(scope) = offline_scope(offline, &conn)? {
+            scope.keep_search(&mut results);
+        }
+        Ok::<_, DbError>(results)
+    })
+    .await
 }
 
 /// The last searches, newest first (spec 6.9).
@@ -772,7 +839,16 @@ pub async fn play_albums(
 #[tauri::command]
 pub async fn list_artists(state: State<'_, Arc<AppState>>) -> Result<Vec<ArtistListItem>, CommandError> {
     let active = state.active().ok_or(CommandError::NotLoggedIn)?;
-    run_blocking(move || artists::artist_list(&db::open(&active.db_path)?)).await
+    let offline = state.is_offline();
+    run_blocking(move || {
+        let conn = db::open(&active.db_path)?;
+        let mut list = artists::artist_list(&conn)?;
+        if let Some(scope) = offline_scope(offline, &conn)? {
+            scope.keep_artists(&mut list);
+        }
+        Ok::<_, DbError>(list)
+    })
+    .await
 }
 
 /// The three buttons of the Artists page, on the artists shown (spec 6.6, 9).
@@ -798,7 +874,16 @@ pub async fn get_artist_page(
     artist_id: String,
 ) -> Result<Option<ArtistPage>, CommandError> {
     let active = state.active().ok_or(CommandError::NotLoggedIn)?;
-    run_blocking(move || artist_page_db::artist_page(&db::open(&active.db_path)?, &artist_id)).await
+    let offline = state.is_offline();
+    run_blocking(move || {
+        let conn = db::open(&active.db_path)?;
+        let mut page = artist_page_db::artist_page(&conn, &artist_id)?;
+        if let (Some(page), Some(scope)) = (page.as_mut(), offline_scope(offline, &conn)?) {
+            scope.keep_artist_page(page);
+        }
+        Ok::<_, DbError>(page)
+    })
+    .await
 }
 
 /// The artist page's parts from the server (spec 6.7): `getArtistInfo2`,

@@ -15,6 +15,14 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
 use super::DbResult;
+use super::albums::AlbumListItem;
+use super::artist_page::ArtistPage;
+use super::artists::ArtistListItem;
+use super::favorites::{FavoriteItem, Favorites};
+use super::home::{AlbumCard, ArtistCard};
+use super::library::PlaylistSummary;
+use super::search::{ResultKind, SearchResults};
+use super::tracks::TrackListSong;
 
 /// What kind of thing was downloaded.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -391,6 +399,108 @@ fn downloaded_file_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<DownloadedFi
     Ok(DownloadedFile { song_id: row.get(0)?, file_name: row.get(1)?, size: row.get(2)? })
 }
 
+/// What offline mode shows (spec 10.4): the songs with a file saved, the
+/// albums with at least one of them, their artists (album artists and
+/// featured ones) and the playlists the user downloaded.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct OfflineScope {
+    pub songs: HashSet<String>,
+    pub albums: HashSet<String>,
+    pub artists: HashSet<String>,
+    pub playlists: HashSet<String>,
+}
+
+pub fn offline_scope(conn: &Connection) -> DbResult<OfflineScope> {
+    let set = |sql: &str| -> DbResult<HashSet<String>> {
+        let mut stmt = conn.prepare(sql)?;
+        let ids = stmt.query_map([], |row| row.get(0))?.collect::<Result<_, _>>()?;
+        Ok(ids)
+    };
+    Ok(OfflineScope {
+        songs: set("SELECT song_id FROM downloads")?,
+        albums: set(
+            "SELECT DISTINCT s.album_id FROM songs s JOIN downloads d ON d.song_id = s.id
+              WHERE s.album_id IS NOT NULL",
+        )?,
+        artists: set(
+            "SELECT sa.artist_id FROM song_artists sa JOIN downloads d ON d.song_id = sa.song_id
+             UNION
+             SELECT al.artist_id FROM albums al
+              WHERE al.artist_id IS NOT NULL
+                AND al.id IN (SELECT s.album_id FROM songs s JOIN downloads d ON d.song_id = s.id)",
+        )?,
+        playlists: set("SELECT item_id FROM download_items WHERE kind = 'playlist'")?,
+    })
+}
+
+/// Offline, each list keeps only what can play (spec 10.4). One method per
+/// screen, called by the app's commands while the server cannot be reached.
+impl OfflineScope {
+    pub fn keep_songs(&self, songs: &mut Vec<TrackListSong>) {
+        songs.retain(|song| self.songs.contains(&song.id));
+    }
+
+    pub fn keep_song_ids(&self, ids: &mut Vec<String>) {
+        ids.retain(|id| self.songs.contains(id));
+    }
+
+    pub fn keep_albums(&self, albums: &mut Vec<AlbumListItem>) {
+        albums.retain(|album| self.albums.contains(&album.id));
+    }
+
+    pub fn keep_album_cards(&self, albums: &mut Vec<AlbumCard>) {
+        albums.retain(|album| self.albums.contains(&album.id));
+    }
+
+    pub fn keep_artists(&self, artists: &mut Vec<ArtistListItem>) {
+        artists.retain(|artist| self.artists.contains(&artist.id));
+    }
+
+    pub fn keep_artist_cards(&self, artists: &mut Vec<ArtistCard>) {
+        artists.retain(|artist| self.artists.contains(&artist.id));
+    }
+
+    /// Only the playlists the user downloaded.
+    pub fn keep_playlists(&self, playlists: &mut Vec<PlaylistSummary>) {
+        playlists.retain(|playlist| self.playlists.contains(&playlist.id));
+    }
+
+    pub fn keep_favorites(&self, favorites: &mut Favorites) {
+        self.keep_album_cards(&mut favorites.albums);
+        self.keep_artist_cards(&mut favorites.artists);
+        self.keep_songs(&mut favorites.songs);
+        favorites.recent.retain(|item| match item {
+            FavoriteItem::Album(album) => self.albums.contains(&album.id),
+            FavoriteItem::Artist(artist) => self.artists.contains(&artist.id),
+            FavoriteItem::Song(song) => self.songs.contains(&song.id),
+        });
+    }
+
+    pub fn keep_artist_page(&self, page: &mut ArtistPage) {
+        self.keep_songs(&mut page.songs);
+        self.keep_album_cards(&mut page.albums);
+        self.keep_album_cards(&mut page.singles_and_eps);
+        self.keep_album_cards(&mut page.appears_on);
+    }
+
+    /// The best result moves to the first list that still has items.
+    pub fn keep_search(&self, results: &mut SearchResults) {
+        self.keep_song_ids(&mut results.song_ids);
+        self.keep_songs(&mut results.top_songs);
+        results.albums.retain(|album| self.albums.contains(&album.id));
+        results.artists.retain(|artist| self.artists.contains(&artist.id));
+        let has = |kind: ResultKind| match kind {
+            ResultKind::Song => !results.song_ids.is_empty(),
+            ResultKind::Album => !results.albums.is_empty(),
+            ResultKind::Artist => !results.artists.is_empty(),
+        };
+        results.best = results
+            .best
+            .filter(|&kind| has(kind))
+            .or_else(|| [ResultKind::Song, ResultKind::Album, ResultKind::Artist].into_iter().find(|&kind| has(kind)));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -409,6 +519,44 @@ mod tests {
         for id in missing_songs(conn).unwrap() {
             record_download(conn, &id, &file_name(&id, Some("flac")), 100, Some("flac"), 1).unwrap();
         }
+    }
+
+    #[test]
+    fn offline_scope_holds_what_is_downloaded_and_its_albums_and_artists() {
+        let mut conn = open_in_memory().unwrap();
+        conn.execute_batch(
+            "INSERT INTO albums (id, name, artist_id, raw_json) VALUES ('al1', 'A', 'band', '{}'), ('al2', 'B', 'other', '{}');
+             INSERT INTO songs (id, title, album_id, raw_json) VALUES ('s1', 'One', 'al1', '{}'), ('s2', 'Two', 'al2', '{}');
+             INSERT INTO song_artists (song_id, artist_id, role) VALUES ('s1', 'singer', 'artist'), ('s2', 'nobody', 'artist');",
+        )
+        .unwrap();
+        add_item(&mut conn, DownloadKind::Playlist, "p1", &ids(&["s1", "s2"]), 1).unwrap();
+        record_download(&conn, "s1", "x.flac", 100, Some("flac"), 2).unwrap();
+
+        let scope = offline_scope(&conn).unwrap();
+        let set = |list: &[&str]| list.iter().map(|s| s.to_string()).collect::<HashSet<_>>();
+        assert_eq!(scope.songs, set(&["s1"]));
+        assert_eq!(scope.albums, set(&["al1"]));
+        assert_eq!(scope.artists, set(&["singer", "band"]));
+        assert_eq!(scope.playlists, set(&["p1"]));
+    }
+
+    #[test]
+    fn offline_search_moves_the_best_result_to_a_list_that_kept_items() {
+        let scope = OfflineScope { songs: ["s2".to_string()].into(), ..OfflineScope::default() };
+        let search = |best| SearchResults { song_ids: ids(&["s1", "s2"]), best: Some(best), ..SearchResults::default() };
+
+        // The best album is gone: the songs that stay take its place.
+        let mut results = search(ResultKind::Album);
+        scope.keep_search(&mut results);
+        assert_eq!(results.song_ids, ids(&["s2"]));
+        assert_eq!(results.best, Some(ResultKind::Song));
+
+        // Nothing downloaded matches: no best result.
+        let mut results = search(ResultKind::Song);
+        OfflineScope::default().keep_search(&mut results);
+        assert!(results.song_ids.is_empty());
+        assert_eq!(results.best, None);
     }
 
     #[test]

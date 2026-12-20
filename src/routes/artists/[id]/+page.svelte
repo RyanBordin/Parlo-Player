@@ -14,6 +14,7 @@
   import ArtistCard from "#lib/components/cards/ArtistCard.svelte";
   import Carousel from "#lib/components/cards/Carousel.svelte";
   import CollectionActions from "#lib/components/collection/CollectionActions.svelte";
+  import { connection } from "#lib/connection.svelte.ts";
   import { describeError, type ErrorMessage } from "#lib/errors.ts";
   import { artistSection } from "#lib/menu/actions.svelte.ts";
   import { openMenu } from "#lib/menu/menu.svelte.ts";
@@ -46,6 +47,8 @@
 
   // On open (the last copy shows meanwhile) and after every sync.
   $effect(() => {
+    // Offline mode shows only what is downloaded (spec 10.4): read again when it changes.
+    void connection.offline;
     void syncState.finishedCount;
     const artistId = id;
     error = null;
