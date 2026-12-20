@@ -60,6 +60,7 @@ import { openMenu, type MenuAction, type MenuGroup, type MenuSpec, type MenuSubm
 import { m } from "#lib/paraglide/messages.js";
 import { playlists } from "#lib/playlists.svelte.ts";
 import { saveItem } from "#lib/saves.svelte.ts";
+import { connection } from "#lib/connection.svelte.ts";
 import { downloadedItem, startDownload, stopDownload } from "#lib/downloads.svelte.ts";
 import type { DownloadKind } from "#lib/api.ts";
 import { server } from "#lib/server-info.svelte.ts";
@@ -98,6 +99,14 @@ function go(path: string): Promise<void> {
 
 function songsTarget(songs: { id: string }[]): ItemTarget {
   return { kind: "songs", ids: songs.map((song) => song.id) };
+}
+
+/**
+ * Favoriting and editing playlists need the server: hidden in offline mode
+ * (spec 10.4).
+ */
+function online<T>(items: T[]): T[] {
+  return connection.offline ? [] : items;
 }
 
 /** The signed-in user owns it, so it can be edited (Navidrome allows nothing else). */
@@ -158,7 +167,7 @@ function navidromeActions(kind: "song" | "album" | "artist", id: string): MenuAc
 function placeGroup(place: SongPlace): MenuGroup {
   const group: MenuGroup = [];
   const playlist = place.playlist;
-  if (playlist) {
+  if (playlist && !connection.offline) {
     group.push(action(m.menu_remove_from_playlist(), ListX, () => removeSongsFromPlaylist(playlist, playlist.entries)));
   }
   const positions = place.queue;
@@ -201,12 +210,12 @@ export async function songMenu(song: MenuSong, place: SongPlace): Promise<MenuSp
           playSimilarSongs(song.id, m.menu_similar_context({ title: song.title })),
         ),
       ],
-      [
+      online([
         starred
           ? action(m.menu_unfavorite(), HeartOff, () => starSongs([song], false))
           : action(m.menu_favorite(), Heart, () => starSongs([song], true)),
         playlistSubmenu(target),
-      ],
+      ]),
       navigate,
       [
         saveAction({ kind: "songs", ids: [song.id] }),
@@ -231,7 +240,7 @@ export function selectionMenu(songs: MenuSong[], place: SongPlace): MenuSpec {
         action(m.menu_play_next(), ListStart, () => queueSongs(target, "next", place.label)),
         action(m.menu_add_to_queue(), ListEnd, () => queueSongs(target, "end", place.label)),
       ],
-      [action(m.menu_favorite_all(), Heart, () => starSongs(songs, true)), playlistSubmenu(target)],
+      online([action(m.menu_favorite_all(), Heart, () => starSongs(songs, true)), playlistSubmenu(target)]),
       [saveAction({ kind: "songs", ids: songs.map((song) => song.id) })],
       placeGroup(place),
     ],
@@ -272,12 +281,12 @@ export async function albumMenu(album: { id: string; name: string; artistId: str
         action(m.menu_play_next(), ListStart, () => queueSongs(target, "next", album.name)),
         action(m.menu_add_to_queue(), ListEnd, () => queueSongs(target, "end", album.name)),
       ],
-      [
+      online([
         info?.starred
           ? action(m.menu_unfavorite(), HeartOff, () => starAlbum(album.id, false))
           : action(m.menu_favorite(), Heart, () => starAlbum(album.id, true)),
         playlistSubmenu(target),
-      ],
+      ]),
       artistId ? [action(m.menu_go_to_artist(), MicVocal, () => go(`/artists/${encodeURIComponent(artistId)}`))] : [],
       [
         saveAction({ kind: "album", id: album.id }),
@@ -305,11 +314,11 @@ export async function artistMenu(artist: { id: string; name: string }): Promise<
         action(m.menu_play_next(), ListStart, () => queueSongs(target, "next", artist.name)),
         action(m.menu_add_to_queue(), ListEnd, () => queueSongs(target, "end", artist.name)),
       ],
-      [
+      online([
         info?.starred
           ? action(m.menu_unfavorite(), HeartOff, () => starArtist(artist.id, false))
           : action(m.menu_favorite(), Heart, () => starArtist(artist.id, true)),
-      ],
+      ]),
       [action(m.menu_go_to_similar_artists(), Users, () => goToSimilarArtists(artist.id))],
       [
         action(m.menu_info(), Info, () => showDialog({ kind: "info", target: { kind: "artist", id: artist.id } })),
@@ -322,7 +331,8 @@ export async function artistMenu(artist: { id: string; name: string }): Promise<
 /** A manual playlist (spec 8.1). Editing items only on the user's own. */
 export function playlistMenu(playlist: PlaylistSummary): MenuSpec {
   const target: ItemTarget = { kind: "playlist", id: playlist.id };
-  const own = isOwnPlaylist(playlist);
+  // Offline, nothing can be edited (spec 10.4).
+  const own = isOwnPlaylist(playlist) && !connection.offline;
   return {
     groups: [
       [

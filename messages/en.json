@@ -781,5 +781,9 @@
   "downloads_resume": "Resume",
   "downloads_paused": "Downloads paused",
   "downloads_low_space": "Low disk space: downloads wait until more than 1 GB is free",
-  "downloads_waiting_wifi": "Waiting for Wi-Fi to download"
+  "downloads_waiting_wifi": "Waiting for Wi-Fi to download",
+  "offline_banner": "You're offline. Your downloads still play.",
+  "offline_go_to_downloads": "Go to Downloads",
+  "home_offline_title": "You're offline",
+  "home_offline_text": "Can't reach the server. Downloaded songs play as usual."
 }

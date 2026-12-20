@@ -989,6 +989,14 @@ export function getDownloadedSongIds(): Promise<string[]> {
   return invoke("get_downloaded_song_ids");
 }
 
+/** Offline mode started (`true`) or ended (`false`), spec 10.4. */
+export const CONNECTION_CHANGED_EVENT = "connection-changed";
+
+/** Asks the server now; `true`: it cannot be reached (offline mode). */
+export function checkConnection(): Promise<boolean> {
+  return invoke("check_connection");
+}
+
 /** Why the downloads wait, and the disk. Mirrors `DownloadStatus` in src-tauri/src/offline.rs. */
 export type DownloadStatus = {
   paused: boolean;

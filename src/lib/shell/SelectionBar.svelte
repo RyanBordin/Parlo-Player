@@ -5,6 +5,7 @@
   import Ellipsis from "@lucide/svelte/icons/ellipsis";
   import ListPlus from "@lucide/svelte/icons/list-plus";
   import X from "@lucide/svelte/icons/x";
+  import { connection } from "#lib/connection.svelte.ts";
   import { formatNumber } from "#lib/format.ts";
   import { openMenu } from "#lib/menu/menu.svelte.ts";
   import { addToPlaylistMenu } from "#lib/menu/menus.ts";
@@ -24,9 +25,11 @@
     <X />
   </button>
   <p class="count">{m.menu_selected({ count: selection.count, countText: formatNumber(selection.count) })}</p>
-  <button class="icon" type="button" onclick={addToPlaylist} aria-label={m.player_add_to_playlist()} aria-haspopup="menu">
-    <ListPlus />
-  </button>
+  {#if !connection.offline}
+    <button class="icon" type="button" onclick={addToPlaylist} aria-label={m.player_add_to_playlist()} aria-haspopup="menu">
+      <ListPlus />
+    </button>
+  {/if}
   <button class="icon" type="button" onclick={selection.openMenu} aria-label={m.player_more()} aria-haspopup="menu">
     <Ellipsis />
   </button>

@@ -49,6 +49,8 @@ use crate::test_library;
 const SYNC_PROGRESS_EVENT: &str = "sync-progress";
 /// Event with a `SyncFinished` payload, sent once when a sync ends.
 const SYNC_FINISHED_EVENT: &str = "sync-finished";
+/// Offline mode started (`true`) or ended (`false`), spec 10.4.
+const CONNECTION_CHANGED_EVENT: &str = "connection-changed";
 
 /// Error sent to the UI. The UI picks the translated message from `kind`,
 /// e.g. `{ "kind": "api", "code": 40, "message": "Wrong username or password" }`.
@@ -248,6 +250,7 @@ pub async fn logout(
         playback.stop()?;
     }
     state.set_active(None);
+    state.set_offline(false);
     Ok(())
 }
 
@@ -372,9 +375,11 @@ pub async fn get_home_library(state: State<'_, Arc<AppState>>) -> Result<HomeLib
 /// "Most played albums", asked from the server, with the local cache
 /// standing in when it cannot be reached (spec 6.1).
 #[tauri::command]
-pub async fn get_home_activity(state: State<'_, Arc<AppState>>) -> Result<HomeActivity, CommandError> {
+pub async fn get_home_activity(app: AppHandle, state: State<'_, Arc<AppState>>) -> Result<HomeActivity, CommandError> {
     let active = state.active().ok_or(CommandError::NotLoggedIn)?;
-    let frequent = active.client.get_album_list2(AlbumListType::Frequent, ROW_SIZE as u32, 0).await.ok();
+    let frequent = active.client.get_album_list2(AlbumListType::Frequent, ROW_SIZE as u32, 0).await;
+    note_reachable(&app, &state, frequent.as_ref().err());
+    let frequent = frequent.ok();
     run_blocking(move || {
         let conn = db::open(&active.db_path)?;
         let frequent = without_hidden_albums(&conn, frequent)?;
@@ -1652,9 +1657,11 @@ pub struct ServerStatus {
 }
 
 #[tauri::command]
-pub async fn get_server_status(state: State<'_, Arc<AppState>>) -> Result<ServerStatus, CommandError> {
+pub async fn get_server_status(app: AppHandle, state: State<'_, Arc<AppState>>) -> Result<ServerStatus, CommandError> {
     let active = state.active().ok_or(CommandError::NotLoggedIn)?;
-    match active.client.ping().await {
+    let ping = active.client.ping().await;
+    note_reachable(&app, &state, ping.as_ref().err());
+    match ping {
         Ok(info) => {
             let extensions = if info.open_subsonic {
                 active.client.get_open_subsonic_extensions().await.unwrap_or_default()
@@ -1664,6 +1671,29 @@ pub async fn get_server_status(state: State<'_, Arc<AppState>>) -> Result<Server
             Ok(ServerStatus { online: true, error: None, server: Some(info), extensions })
         }
         Err(error) => Ok(ServerStatus { online: false, error: Some(error.into()), server: None, extensions: Vec::new() }),
+    }
+}
+
+/// Whether the app is in offline mode (spec 10.4): asks the server now, at
+/// startup and while offline, and returns `true` if it cannot be reached.
+#[tauri::command]
+pub async fn check_connection(app: AppHandle, state: State<'_, Arc<AppState>>) -> Result<bool, CommandError> {
+    let active = state.active().ok_or(CommandError::NotLoggedIn)?;
+    let ping = active.client.ping().await;
+    note_reachable(&app, &state, ping.as_ref().err());
+    Ok(state.is_offline())
+}
+
+/// Records how a call to the server went: a connection failure (no
+/// network, server down, timeout) starts offline mode, any answer ends it.
+/// The interface hears only the changes.
+fn note_reachable(app: &AppHandle, state: &AppState, error: Option<&SubsonicError>) {
+    let offline = matches!(error, Some(SubsonicError::Http(_)));
+    if state.set_offline(offline) {
+        log::info!("commands: offline mode {}", if offline { "on" } else { "off" });
+        if let Err(e) = app.emit(CONNECTION_CHANGED_EVENT, offline) {
+            log::warn!("commands: could not send the connection change: {e}");
+        }
     }
 }
 

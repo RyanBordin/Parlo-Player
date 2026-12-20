@@ -6,6 +6,7 @@
   import { playContext, type TrackListSong } from "#lib/api.ts";
   import ListSearch from "#lib/components/ListSearch.svelte";
   import TrackTable from "#lib/components/TrackTable.svelte";
+  import { connection } from "#lib/connection.svelte.ts";
   import { isOwnPlaylist, openSongsMenu, playlistEntries, type SongPlace } from "#lib/menu/menus.ts";
   import { m } from "#lib/paraglide/messages.js";
   import type { ColumnId, TableRow } from "#lib/track-columns.ts";
@@ -99,7 +100,7 @@
   function onmenu(event: MouseEvent, indexes: number[]) {
     const picked = indexes.map((index) => shown[index]);
     const place: SongPlace = { label: contextLabel };
-    if (playlist && isOwnPlaylist(playlist)) {
+    if (playlist && isOwnPlaylist(playlist) && !connection.offline) {
       const entries = playlistEntries(
         songs,
         picked.map((entry) => entry.position),

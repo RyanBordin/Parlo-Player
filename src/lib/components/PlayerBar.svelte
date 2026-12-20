@@ -18,6 +18,7 @@
   import Cover from "#lib/components/Cover.svelte";
   import NextTrack from "#lib/components/player-bar/NextTrack.svelte";
   import VolumeControl from "#lib/components/player-bar/VolumeControl.svelte";
+  import { connection } from "#lib/connection.svelte.ts";
   import { coverMode, setCoverExpanded } from "#lib/cover-mode.svelte.ts";
   import { openMenu } from "#lib/menu/menu.svelte.ts";
   import { addToPlaylistMenu, openSongsMenu } from "#lib/menu/menus.ts";
@@ -185,17 +186,19 @@
 
   <!-- Zone 2: the queue -->
   <div class="zone buttons queue-modes">
-    <button
-      class="icon add"
-      type="button"
-      onclick={openAddToPlaylist}
-      disabled={!track}
-      aria-label={m.player_add_to_playlist()}
-      title={m.player_add_to_playlist()}
-      aria-haspopup="menu"
-    >
-      <ListPlus />
-    </button>
+    {#if !connection.offline}
+      <button
+        class="icon add"
+        type="button"
+        onclick={openAddToPlaylist}
+        disabled={!track}
+        aria-label={m.player_add_to_playlist()}
+        title={m.player_add_to_playlist()}
+        aria-haspopup="menu"
+      >
+        <ListPlus />
+      </button>
+    {/if}
     <button
       class="icon mode"
       class:active={queue.repeat !== "off"}
@@ -268,17 +271,19 @@
 
   <!-- Zone 4: actions on the current song -->
   <div class="zone buttons">
-    <button
-      class="icon favorite"
-      class:active={track?.starred}
-      onclick={toggleStar}
-      disabled={!track || starring}
-      aria-label={track?.starred ? m.player_unfavorite() : m.player_favorite()}
-      aria-pressed={track?.starred ?? false}
-      title={track?.starred ? m.player_unfavorite() : m.player_favorite()}
-    >
-      <Heart fill={track?.starred ? "currentColor" : "none"} />
-    </button>
+    {#if !connection.offline}
+      <button
+        class="icon favorite"
+        class:active={track?.starred}
+        onclick={toggleStar}
+        disabled={!track || starring}
+        aria-label={track?.starred ? m.player_unfavorite() : m.player_favorite()}
+        aria-pressed={track?.starred ?? false}
+        title={track?.starred ? m.player_unfavorite() : m.player_favorite()}
+      >
+        <Heart fill={track?.starred ? "currentColor" : "none"} />
+      </button>
+    {/if}
     <VolumeControl bind:this={volume} onerror={showError} />
     <button
       class="icon"

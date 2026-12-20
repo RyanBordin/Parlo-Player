@@ -194,6 +194,7 @@ pub fn run() {
             commands::save_library_settings,
             commands::rebuild_library,
             commands::get_server_status,
+            commands::check_connection,
             commands::get_sync_status,
             commands::resend_scrobbles,
             commands::get_library_summary,
