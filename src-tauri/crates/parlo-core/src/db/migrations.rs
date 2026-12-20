@@ -37,6 +37,7 @@ const MIGRATIONS: &[Migration] = &[
     },
     Migration { sql: include_str!("migrations/010_search_index.sql"), then: None },
     Migration { sql: include_str!("migrations/011_downloads.sql"), then: None },
+    Migration { sql: include_str!("migrations/012_download_changed.sql"), then: None },
 ];
 
 /// Applies every migration newer than the database, each in its own transaction.

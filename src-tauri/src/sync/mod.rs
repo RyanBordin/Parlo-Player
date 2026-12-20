@@ -8,6 +8,7 @@
 //! folders are downloaded: what is not in the local cache does not show on
 //! any screen.
 
+mod downloads;
 mod full;
 mod light;
 

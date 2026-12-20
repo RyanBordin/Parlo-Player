@@ -38,7 +38,14 @@ pub(super) async fn run(
     let playlists = client.get_playlists().await?;
 
     db.call(move |conn| library::apply_light_sync(conn, &starred, &playlists, now()))
-        .await
+        .await?;
+
+    // Spec 10.2: downloaded playlists and Favorites follow the server. A
+    // failure here must not fail the sync; the next one tries again.
+    if let Err(error) = super::downloads::refresh(client, db, full).await {
+        log::warn!("sync: could not update the downloads: {error}");
+    }
+    Ok(())
 }
 
 /// Adds `more` to `all`, each item once (an artist can be in several folders).

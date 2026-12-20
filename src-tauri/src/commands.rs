@@ -325,6 +325,10 @@ pub(crate) fn start_sync(app: AppHandle, state: &Arc<AppState>, kind: SyncKind) 
             SyncKind::Rebuild => sync::run(&active.client, path, FullSync::Rebuild, &emit_progress).await,
         };
         let error = result.err().map(CommandError::from);
+        // Spec 10.2: download what joined the downloaded playlists, delete what left.
+        if error.is_none() {
+            app.state::<Arc<OfflineDownloads>>().reconcile();
+        }
 
         // Spec 6.10: the date and result of the last sync, kept for the settings.
         let error_json = error.as_ref().and_then(|e| serde_json::to_string(e).ok());
@@ -501,6 +505,7 @@ pub fn get_queue(playback: State<'_, PlaybackSlot>) -> Result<QueueState, Comman
 /// and in the player. The UI changes first and goes back if this fails.
 #[tauri::command]
 pub async fn set_song_starred(
+    app: AppHandle,
     state: State<'_, Arc<AppState>>,
     playback: State<'_, PlaybackSlot>,
     song_id: String,
@@ -513,12 +518,14 @@ pub async fn set_song_starred(
     let (db_path, id) = (active.db_path.clone(), song_id.clone());
     let saved = run_blocking(move || {
         let conn = db::open(&db_path)?;
-        library::set_song_starred(&conn, &id, starred)
+        library::set_song_starred(&conn, &id, starred)?;
+        favorites_download_follows(&conn, std::slice::from_ref(&id), starred)
     })
     .await;
     if let Err(error) = saved {
         log::warn!("commands: star saved on the server but not locally: {error:?}");
     }
+    app.state::<Arc<OfflineDownloads>>().reconcile();
     if let Ok(playback) = &playback.0 {
         playback.song_starred(&song_id, starred);
     }
@@ -528,6 +535,7 @@ pub async fn set_song_starred(
 /// "Favorite all" of a selection (spec 8.1): one request for every song.
 #[tauri::command]
 pub async fn set_songs_starred(
+    app: AppHandle,
     state: State<'_, Arc<AppState>>,
     playback: State<'_, PlaybackSlot>,
     song_ids: Vec<String>,
@@ -539,15 +547,30 @@ pub async fn set_songs_starred(
     let (db_path, ids) = (active.db_path.clone(), song_ids.clone());
     let saved = run_blocking(move || {
         let conn = db::open(&db_path)?;
-        ids.iter().try_for_each(|id| library::set_song_starred(&conn, id, starred))
+        ids.iter().try_for_each(|id| library::set_song_starred(&conn, id, starred))?;
+        favorites_download_follows(&conn, &ids, starred)
     })
     .await;
     if let Err(error) = saved {
         log::warn!("commands: stars saved on the server but not locally: {error:?}");
     }
+    app.state::<Arc<OfflineDownloads>>().reconcile();
     if let Ok(playback) = &playback.0 {
         for id in &song_ids {
             playback.song_starred(id, starred);
+        }
+    }
+    Ok(())
+}
+
+/// Spec 10.2: with Favorites downloaded, a song starred here downloads at
+/// once and one unstarred leaves (unless another download holds it).
+fn favorites_download_follows(conn: &rusqlite::Connection, ids: &[String], starred: bool) -> Result<(), DbError> {
+    for id in ids {
+        if starred {
+            db_downloads::add_song_to_item(conn, DownloadKind::Favorites, "", id)?;
+        } else {
+            db_downloads::remove_song_from_item(conn, DownloadKind::Favorites, "", id)?;
         }
     }
     Ok(())
@@ -1050,7 +1073,7 @@ async fn play_radio(playback: &State<'_, PlaybackSlot>, ids: Vec<String>, label:
 /// A playlist changed on the server: reads it again into the local cache, so
 /// the sidebar and the "last used" order follow. A failure is only logged:
 /// the next light sync fixes it.
-async fn refresh_playlist(active: &ActiveLibrary, playlist_id: &str) {
+async fn refresh_playlist(app: &AppHandle, active: &ActiveLibrary, playlist_id: &str) {
     let result = match active.client.get_playlist(playlist_id).await {
         Ok((playlist, songs)) => {
             let db_path = active.db_path.clone();
@@ -1058,7 +1081,12 @@ async fn refresh_playlist(active: &ActiveLibrary, playlist_id: &str) {
                 let mut conn = db::open(&db_path)?;
                 library::save_playlist(&conn, &playlist)?;
                 let ids: Vec<String> = songs.into_iter().map(|song| song.id).collect();
-                tracks::save_playlist_songs(&mut conn, &playlist.id, &ids)
+                tracks::save_playlist_songs(&mut conn, &playlist.id, &ids)?;
+                // Spec 10.2: a downloaded playlist follows the change at once.
+                if db_downloads::update_item_songs(&mut conn, DownloadKind::Playlist, &playlist.id, &ids)? {
+                    db_downloads::set_item_changed(&conn, DownloadKind::Playlist, &playlist.id, playlist.changed.as_deref())?;
+                }
+                Ok::<_, DbError>(())
             })
             .await
         }
@@ -1067,6 +1095,7 @@ async fn refresh_playlist(active: &ActiveLibrary, playlist_id: &str) {
     if let Err(error) = result {
         log::warn!("commands: could not read the changed playlist again: {error:?}");
     }
+    app.state::<Arc<OfflineDownloads>>().reconcile();
 }
 
 /// "+ New playlist" (sidebar, "Add to playlist" › and the Save of Up Next,
@@ -1099,6 +1128,7 @@ pub async fn create_playlist(
 /// asks again with the user's choice.
 #[tauri::command]
 pub async fn add_to_playlist(
+    app: AppHandle,
     state: State<'_, Arc<AppState>>,
     playlist_id: String,
     target: ItemTarget,
@@ -1120,7 +1150,7 @@ pub async fn add_to_playlist(
     if !add.is_empty() {
         let update = PlaylistUpdate { add, ..PlaylistUpdate::default() };
         active.client.update_playlist(&playlist_id, &update).await?;
-        refresh_playlist(&active, &playlist_id).await;
+        refresh_playlist(&app, &active, &playlist_id).await;
         return Ok(AddOutcome::Added { count: update.add.len() });
     }
     Ok(AddOutcome::Added { count: 0 })
@@ -1130,6 +1160,7 @@ pub async fn add_to_playlist(
 /// `None` keeps a field as it is.
 #[tauri::command]
 pub async fn update_playlist(
+    app: AppHandle,
     state: State<'_, Arc<AppState>>,
     playlist_id: String,
     name: Option<String>,
@@ -1139,13 +1170,14 @@ pub async fn update_playlist(
     let active = state.active().ok_or(CommandError::NotLoggedIn)?;
     let update = PlaylistUpdate { name, comment, public, ..PlaylistUpdate::default() };
     active.client.update_playlist(&playlist_id, &update).await?;
-    refresh_playlist(&active, &playlist_id).await;
+    refresh_playlist(&app, &active, &playlist_id).await;
     Ok(())
 }
 
 /// "Remove from this playlist" (spec 8.1), one song or a selection.
 #[tauri::command]
 pub async fn remove_from_playlist(
+    app: AppHandle,
     state: State<'_, Arc<AppState>>,
     playlist_id: String,
     entries: Vec<PlaylistEntry>,
@@ -1159,7 +1191,7 @@ pub async fn remove_from_playlist(
     }
     let update = PlaylistUpdate { remove, ..PlaylistUpdate::default() };
     active.client.update_playlist(&playlist_id, &update).await?;
-    refresh_playlist(&active, &playlist_id).await;
+    refresh_playlist(&app, &active, &playlist_id).await;
     Ok(())
 }
 
@@ -1332,8 +1364,8 @@ pub async fn download_item(
     let server_songs = match kind {
         // The server's list is the one kept in sync, so it must be read now.
         DownloadKind::Playlist => {
-            let (_, songs) = active.client.get_playlist(&item_id).await?;
-            Some(songs.into_iter().map(|song| song.id).collect::<Vec<_>>())
+            let (playlist, songs) = active.client.get_playlist(&item_id).await?;
+            Some((songs.into_iter().map(|song| song.id).collect::<Vec<_>>(), playlist.changed))
         }
         _ => None,
     };
@@ -1344,8 +1376,10 @@ pub async fn download_item(
             DownloadKind::Song => Vec::new(),
             DownloadKind::Album => albums::songs_of_albums(&conn, std::slice::from_ref(&item_id))?.pop().unwrap_or_default(),
             DownloadKind::Playlist => {
-                let songs = server_songs.unwrap_or_default();
+                let (songs, changed) = server_songs.unwrap_or_default();
                 tracks::save_playlist_songs(&mut conn, &item_id, &songs)?;
+                db_downloads::add_item(&mut conn, kind, &item_id, &songs, sync::now())?;
+                db_downloads::set_item_changed(&conn, kind, &item_id, changed.as_deref())?;
                 songs
             }
             DownloadKind::Favorites => favorites::starred_tracks(&conn)?.into_iter().map(|song| song.id).collect(),
