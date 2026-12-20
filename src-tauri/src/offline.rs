@@ -34,6 +34,12 @@ const WORKERS: usize = 2;
 /// Below this much free space the downloads pause (spec 10.3).
 const MIN_FREE_BYTES: u64 = 1024 * 1024 * 1024;
 
+/// Size of the covers kept with the downloads: large enough for Now Playing.
+const COVER_SIZE: u32 = 512;
+
+/// Folder of the covers inside an account's downloads folder (spec 10.3).
+const COVERS_FOLDER: &str = "covers";
+
 #[derive(Default)]
 struct Work {
     /// Database of the library the workers serve. Signing in to another one
@@ -50,6 +56,8 @@ struct Work {
     metered: bool,
     /// The last check found less than `MIN_FREE_BYTES` free.
     low_space: bool,
+    /// The covers are being brought in line with the downloads.
+    keeping_covers: bool,
 }
 
 /// Why the downloads wait, for the Downloads page and the settings.
@@ -162,6 +170,7 @@ impl OfflineDownloads {
                     if last {
                         // A song may have left its downloads while it was downloading.
                         self.delete_unwanted(&library, &dir).await;
+                        self.keep_covers(&library, &dir).await;
                     }
                     self.emit_changed();
                     return;
@@ -250,6 +259,46 @@ impl OfflineDownloads {
         }
     }
 
+    /// Saves the covers of what is downloaded and deletes the ones no
+    /// download needs any more (spec 10.3). One run at a time; a cover that
+    /// fails is tried again on the next run.
+    async fn keep_covers(&self, library: &ActiveLibrary, dir: &Path) {
+        {
+            let mut work = self.lock();
+            if work.keeping_covers {
+                return;
+            }
+            work.keeping_covers = true;
+        }
+        let covers = dir.join(COVERS_FOLDER);
+        let wanted = blocking(library, |conn| downloads::wanted_cover_ids(conn)).await;
+        match wanted {
+            Ok(wanted) => {
+                let names: HashSet<String> = wanted.iter().map(|id| downloads::cover_file_name(id)).collect();
+                // Covers no download needs.
+                if let Ok(entries) = fs::read_dir(&covers) {
+                    for entry in entries.flatten() {
+                        let name = entry.file_name().to_string_lossy().into_owned();
+                        if !names.contains(&name) {
+                            let _ = fs::remove_file(entry.path());
+                        }
+                    }
+                }
+                for id in wanted {
+                    let path = covers.join(downloads::cover_file_name(&id));
+                    if path.is_file() {
+                        continue;
+                    }
+                    if let Err(error) = save_cover(library, &path, &id).await {
+                        log::warn!("offline: could not keep a cover: {error}");
+                    }
+                }
+            }
+            Err(error) => log::warn!("offline: could not list the covers to keep: {error}"),
+        }
+        self.lock().keeping_covers = false;
+    }
+
     /// "Pause" / "Resume" of the Downloads page.
     pub fn set_paused(self: &Arc<Self>, paused: bool) {
         self.lock().paused = paused;
@@ -315,6 +364,27 @@ pub fn local_file(dir: &Path, conn: &rusqlite::Connection, song_id: &str) -> Opt
     }
     let _ = downloads::forget_download(conn, song_id);
     None
+}
+
+/// The kept cover of `cover_id`, if it was saved with the downloads: the
+/// cover protocol serves it when the cache does not have it (spec 10.3).
+pub fn downloaded_cover(library: &ActiveLibrary, settings: &AppSettings, cover_id: &str) -> Option<Vec<u8>> {
+    fs::read(folder(library, settings).join(COVERS_FOLDER).join(downloads::cover_file_name(cover_id))).ok()
+}
+
+async fn save_cover(library: &ActiveLibrary, path: &Path, cover_id: &str) -> Result<(), String> {
+    let bytes = library.client.get_cover_art(cover_id, COVER_SIZE).await.map_err(|e| e.to_string())?;
+    if crate::covers::image_type(&bytes).is_none() {
+        return Err("the server did not send an image".into());
+    }
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    let part = part_path(path);
+    fs::write(&part, &bytes).and_then(|()| fs::rename(&part, path)).map_err(|e| {
+        let _ = fs::remove_file(&part);
+        e.to_string()
+    })
 }
 
 /// Free bytes on the disk of `dir` (or of its nearest existing parent).
